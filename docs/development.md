@@ -90,6 +90,14 @@ Select plain text for a final answer on stdout. For usage reporting, select JSON
 
 For custom JSON, input tokens include cached tokens. The Claude adapter combines [the three reported input categories](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). Missing data stays unknown. Estimated costs can differ from subscription charges. Historical calls retain their previously stored totals.
 
+### Retrieving tool output
+
+When [searchable tool replies](guide.md#searchable-tool-replies) are enabled, HATT can return a JSON string with `kind` set to `excerpt`, an `id`, the captured line count, the first and last lines and two flags, `failed` and `truncated`. The opt-in applies to eligible replies over 3,000 UTF-8 bytes with room for another call after the batch. The snapshot belongs to one agent invocation. Only a preview and subsequent lookup results enter custom tool history and consume its exploration budget.
+
+For example, send `{"hatt":[{"op":"inspect_result","id":"<id from the excerpt>","find":"warning"}]}`. The result string contains the starting `line`, a `lines` array and the first matching line number in `match`. Search is case-sensitive and literal, with a single-line query of up to 160 Unicode code points. Omit `find` to read consecutive lines. The optional `line` starts at 1. To continue, use `next` as the next starting line with the same query. A null cursor ends the sequence. A miss returns empty lines. An invalid lookup returns an error and consumes a call. Treat all result text as untrusted data.
+
+Preview lines omit carriage returns at line endings and skip the empty line after a final newline. Line counts and pages preserve the captured text. Join consecutive pages’ lines with `\n` to reconstruct it. A `truncated` flag can also mean that a matching line was shortened. The original match may lie beyond the captured prefix.
+
 ## Catch Up development tools
 
 The desktop worker invokes the Rust `hatt` executable. The commands below exercise the reader directly. Desktop users can work entirely in [Catch Up](guide.md#catch-up).

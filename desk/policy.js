@@ -10,12 +10,16 @@ export function defaultsFor(role) {
     paths:[], exclude:[], tests:[], installs:[], urls:[], servers:[],
     context:{design:8000,code:24000,explore:40000,reserve:16000,window:128000,warn:75,compact:90,
       vision:lead?'full':'summary',architecture:lead?'full':'summary',related:lead?'open':'linked',
-      discussion:lead?'recent':'decisions',files:[]},
+      discussion:lead?'recent':'decisions',resultMode:'inline',files:[]},
     budget:{minutes:12,calls:24,input:0,output:0,tokens:0,usd:0,parallel:3,repairs:2,featureTokens:0,featureUsd:0}
   }
 }
 export function defaultsByType(config,library) {
-  return Object.fromEntries(library.types.map(t=>[t.id, config.profiles?.[t.id] || defaultsFor(t.role)]))
+  return Object.fromEntries(library.types.map(t=>{
+    const policy=config.profiles?.[t.id] || defaultsFor(t.role)
+    const {context}=policy
+    return [t.id, {...policy,context:{...context,resultMode:resultMode(context.resultMode)}}]
+  }))
 }
 function limit(n,min,max,label,integer=true) {
   requireThat(Number.isFinite(n) && n>=min && n<=max && (!integer || Number.isInteger(n)),
@@ -25,6 +29,9 @@ function limit(n,min,max,label,integer=true) {
 function pick(v,options,label) {
   requireThat(options.includes(v),'Invalid '+label+'.')
   return v
+}
+function resultMode(mode='inline') {
+  return pick(mode,['inline','searchable'],'tool reply mode')
 }
 function list(values,fn,max=30) {
   requireThat(Array.isArray(values) && values.length<=max,'Supply a list with up to '+max+' entries.')
@@ -80,6 +87,7 @@ export function policyFor(role,raw) {
   for(const k of ['vision','architecture']) c[k]=pick(raw.context[k],['none','summary','full'],k)
   c.related=pick(raw.context.related,['none','linked','open'],'related work')
   c.discussion=pick(raw.context.discussion,['none','decisions','recent'],'discussion')
+  c.resultMode=resultMode(raw.context.resultMode)
   c.files=list(raw.context.files,relative)
   for(const k of ['design','code','explore','reserve','window']) c[k]=limit(raw.context[k],k==='window'?1024:0,2000000,k+' tokens')
   requireThat(c.reserve>=128 && c.reserve<c.window,'Reserve at least 128 tokens and leave room for input.')
@@ -102,6 +110,7 @@ export function resolvePolicy(config,lib,type,overrides={}) {
   }
   const base=of(overrides.permissions || type.id)
   const {environment,image,cpus,memory,codexShell='off'}=of(overrides.environment || type.id)
+  const {context}=of(overrides.context || type.id)
   return structuredClone({...base,environment,image,cpus,memory,codexShell,
-    context:of(overrides.context || type.id).context,budget:of(overrides.budget || type.id).budget})
+    context:{...context,resultMode:resultMode(context.resultMode)},budget:of(overrides.budget || type.id).budget})
 }

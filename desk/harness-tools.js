@@ -4,13 +4,25 @@ import {once} from 'node:events'
 import {stagedFiles} from './staging.js'
 import {requireThat} from './process.js'
 import {isolated} from './isolation.js'
+import {inspectTool} from './tool-results.js'
 import path from 'node:path'
 
 export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell==='sandbox' && policy.budget.calls>0
 
+// An aborted call, a denied permission and a launcher error are not diagnostic
+// output from the requested tool. Keep those on the ordinary error path.
+function failureReply(ctx,name,capture,fallback) {
+  if(!capture?.exitCode || ctx.signal.aborted)return fallback
+  const {exitCode,stdout,stderr,truncated}=capture
+  if(name==='command' ? /MXC launcher:/i.test(stderr+stdout) : [125,126,127].includes(exitCode))return fallback
+  const text='Exit code '+exitCode+'\n'+stderr+(stderr && stdout && !stderr.endsWith('\n')?'\n':'')+stdout
+  const reply=ctx.results.present(text,{remaining:ctx.remaining(),failed:true,truncated})
+  return reply===text?fallback:reply
+}
+
 // Expose permitted operations as actual CLI tools. A bad argument becomes
 // a recoverable tool result inside the same conversation.
-export function harnessTools({config,role,phase,policy}) {
+export function harnessTools({config,role,phase,policy,results}) {
   const tools=[]
   if(!policy.budget.calls || phase==='route')return tools
   const text={type:'string'}, write=phase==='work'
@@ -36,6 +48,7 @@ export function harnessTools({config,role,phase,policy}) {
     if(key==='mcp')properties.arguments={type:'object'}
     add(key,'Run the approved '+key+' by zero-based index. '+JSON.stringify(list),properties,['index'])
   }
+  if(results && tools.some(t=>['list','search','command','web','test','install'].includes(t.name)))tools.push(inspectTool)
   return tools
 }
 
@@ -46,31 +59,41 @@ export async function openTools(ctx,tools,operate,count) {
   const signal=AbortSignal.any([ctx.signal,controller.signal])
   // File approvals cover the resulting proposal during import. Command
   // approvals always precede execution, including when a session is cancelled.
-  const scoped={...ctx,signal,dir:ctx.gateway,permission:(key,detail)=>key==='edit'?undefined:ctx.permission(key,detail,signal)}
-  let sequence=Promise.resolve()
+  let sequence=Promise.resolve(), queued=0
+  const scoped={...ctx,signal,dir:ctx.gateway,remaining:()=>ctx.remaining()-queued,
+    permission:(key,detail)=>key==='edit'?undefined:ctx.permission(key,detail,signal)}
   async function call(params) {
+    const name=params?.name
+    let capture
     try {
       signal.throwIfAborted()
-      const name=params?.name, args=params?.arguments??{}
+      const args=params?.arguments??{}
       const tool=tools.find(t=>t.name===name)
       requireThat(tool,'Unknown or disabled tool.')
       const schema=tool.inputSchema
+      const lookup=name===inspectTool.name && ctx.results
+      if(lookup)count(name,'')
       requireThat(args && typeof args==='object' && !Array.isArray(args) && Object.keys(args).every(k=>Object.hasOwn(schema.properties,k)) &&
         schema.required.every(k=>Object.hasOwn(args,k)),'Check the tool arguments.')
+      if(lookup)return {content:[{type:'text',text:ctx.results.inspect(args)}]}
       const op={...args,op:name}
       count(name,op.path||op.prefix||'')
       scoped.files=stagedFiles(ctx.gateway,ctx.policy)
+      if(ctx.results && ['command','test','install'].includes(name))capture={}
       if(name==='command') {
         requireThat(hasShell(ctx.policy) && typeof op.command==='string' && op.command.length<=16000 && op.command.trim() && !op.command.includes('\0'),'Use a short PowerShell command.')
         const shell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
         const output=await isolated(ctx.gateway,shell,['-NoProfile','-NonInteractive','-Command',op.command],
-          {signal,seconds:90,max:20000,clip:true},{write:ctx.phase==='work'})
-        return {content:[{type:'text',text:output||'Exit code 0'}]}
+          {signal,seconds:90,max:20000,clip:true,capture},{write:ctx.phase==='work'})
+        const text=output||'Exit code 0'
+        const reply=ctx.results?.present(text,{remaining:scoped.remaining(),truncated:capture.truncated})??text
+        return {content:[{type:'text',text:reply}]}
       }
-      const result=await operate(scoped,op)
+      const result=await operate(scoped,op,capture)
       return {content:[{type:'text',text:String(result)}]}
     } catch(error) {
-      return {isError:true,content:[{type:'text',text:error.message.slice(0,3000)}]}
+      const text=failureReply(scoped,name,capture,error.message.slice(0,3000))
+      return {isError:true,content:[{type:'text',text}]}
     }
   }
   // Ephemeral stateless MCP endpoint. Only the selected CLI receives the
@@ -94,7 +117,9 @@ export async function openTools(ctx,tools,operate,count) {
       if(method==='ping')return respond({})
       if(method==='tools/list')return respond({tools})
       if(method==='tools/call') {
-        sequence=sequence.then(()=>call(params))
+        // Already queued requests may consume the last available lookup.
+        queued++
+        sequence=sequence.then(()=>{queued--;return call(params)})
         return respond(await sequence)
       }
       send(200,{jsonrpc,id,error:{code:-32601,message:'Unknown method'}})

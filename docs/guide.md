@@ -109,6 +109,18 @@ Use **Test Docker** to run a diagnostic with the local `node:24.17.0-bookworm-sl
 
 **Budget** sets wall time, concurrency, tool calls, repair rounds, input, output, cumulative tokens and USD. The orchestrator's request limits include prior planning, assignment, workers, reviews, repairs, retries and subsequent slices. Usage ceilings are checked between replies and can be exceeded by one call. An active limit stops the run if its metric is unavailable. Zero token and USD limits leave those metrics uncapped. Configure USD per million input and output tokens on connections for estimates when provider cost is absent. Claude also receives the remaining USD allowance. A subscription bill may differ.
 
+### Searchable tool replies
+
+Open **Agents → Run controls**, select an agent type and edit **Context window**. Set **Large tool replies** to **Searchable excerpts** and choose **Save context**. New and existing profiles default to **Inline**. The selected context profile applies to future sessions.
+
+Use this when an agent is likely to need just a few lines from a long report. For example, it can look up a warning in a build log without running the build again. HATT returns the opening and closing lines with a temporary ID. The agent can search that snapshot for an exact phrase or request more lines. Each lookup costs one tool call. Leave replies inline for agents that need to read everything or have very few calls.
+
+- Eligible replies come from HATT file lists, searches, approved web pages, offline shell commands and Docker tests or setup. File reads, edits, external MCP responses and tools handled directly by the provider CLI keep their usual behavior.
+- HATT keeps small results inline. It also skips excerpts when there is no call left for a lookup, a line cannot fit in a page or the session’s 128 KiB store is full. The original output limits still apply.
+- A lookup searches only captured text. HATT marks clipped file lists, search results and web pages even when they fall back to inline text during a searchable session. If the match fell beyond the captured part of a long line, read that file at the reported line number.
+- A failed command stays failed. Native sessions can search captured diagnostics from failed commands. Custom command failures still stop the run. The required project check runs separately on the committed change.
+- Each agent gets a separate in-memory store. HATT discards it on completion or cancellation. A retry or another reviewer cannot open the previous IDs. Excerpts and retrieved lines included in prompts or agent replies can still appear in the run log.
+
 ### Custom agents
 
 Choose **Custom CLI or local model runner** for a trusted self-contained executable that accepts the prompt on standard input. Custom programs run in offline MXC with an empty working directory. For an interpreter, HATT can grant read access to one absolute JS, Python or PowerShell script as the first argument. Programs needing a remote API, local model server or access to a user profile will fail. Never put credentials in the arguments or prompts.
@@ -242,6 +254,8 @@ Compare agent outcomes, review session costs and track subscription limits.
 ### Run log
 
 **Run log** keeps a separate entry for each call, even when a name returns. Open an entry to see the prompt, reply, task, outcome, elapsed time and reported usage. Rate a result from 1–5 and add a note. **Performance** compares calls within the project by phase, type version, connection version, model and effort. Filter by task and inspect sample sizes. A completed call can still produce a rejected patch.
+
+For runs that used [searchable tool replies](#searchable-tool-replies), the log shows the number of excerpts and successful lookup responses, including searches with no match. Byte counts cover the saved text, previews and lookup responses. They exclude protocol overhead and cannot establish provider token or cost savings.
 
 A slice can use up to 11 agent sessions with two repair rounds, or 12 with automatic selection. A session can make multiple model calls as the agent requests tools. A batch can contain 1–12 slices. Planning messages, analyst requests, manual retries and restarts add sessions.
 

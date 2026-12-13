@@ -5,6 +5,7 @@ const labels={environment:'Environment',permissions:'Permissions',context:'Conte
 const rights={read:'Read project files',edit:'Edit code',test:'Run tests',install:'Install dependencies',web:'Read web pages',spawn:'Select agents',mcp:'Use MCP tools'}
 const choices={allow:'Allow',ask:'Ask me',deny:'Deny'}
 const amounts={design:'Instructions & design',code:'Project files',explore:'Tool results',reserve:'Reserved output'}
+const resultModes={inline:'Inline',searchable:'Searchable excerpts'}
 const limits={minutes:'Minutes per agent',calls:'Tool calls',parallel:'Concurrent agents',repairs:'Repair rounds',input:'Input tokens',output:'Output tokens',tokens:'Total tokens',usd:'Cost in USD',featureTokens:'Feature tokens',featureUsd:'Feature cost in USD'}
 const names={planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst'}
 const n=x=>x.toLocaleString('en-US')
@@ -16,7 +17,10 @@ const options=x=>Object.fromEntries(x.map(t=>[t.id,t.name]))
 
 export function controls({read,esc,btn,section,field,area,select,modal,api,notice,go,refresh,warn}) {
   const types=()=>read().state.library.types
-  const get=id=>({codexShell:'off',...read().state.policies[id]})
+  const get=id=>{
+    const p=read().state.policies[id]
+    return {codexShell:'off',...p,context:{resultMode:'inline',...p?.context}}
+  }
   const chosen=()=>types().find(t=>t.id===(read().tab||read().p.config.worker.typeId)) || types()[1]
   const edit=key=>btn('control','Edit','edit','small',`data-key="${key}" aria-label="Edit ${labels[key].toLowerCase()}"`)
   const tag=v=>`<span class="tag ${{allow:'green',ask:'amber',deny:'gray'}[v]}">${choices[v]}</span>`
@@ -49,6 +53,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       <svg class="allocation" aria-hidden="true" viewBox="0 0 ${c.window} 1" preserveAspectRatio="none">${entries(amounts,k=>`<rect x="${(offset+=c[k])-c[k]}" width="${c[k]}" height="1"/>`)}</svg>
       <div class="allocationKey">${entries(amounts,(k,v)=>`<div><i></i>${v}<b>${n(c[k])}</b></div>`)}</div>
       <p>Warn at ${c.warn}% · Compact at ${c.compact}%</p>
+      <p>Large tool replies · ${resultModes[c.resultMode]}</p>
       ${total>c.window?warn('Optional content may be shortened to fit.'):''}</div>
       ${section('Run budget',edit('budget'))}
       <div class="panel controlRows">${item('Runtime',Math.min(b.minutes,read().p.config.minutes)+' min')}
@@ -88,7 +93,9 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
     if(key==='context') {
       const c=p.context, modes={full:'Full, within budget',summary:'Opening excerpt',none:'Exclude'}
       return pair(num('Model window in tokens','window',c.window)+num('Reserve for output','reserve',c.reserve))+
-        pair(num('Design and notes','design',c.design)+num('Project files','code',c.code)+num('Tool results','explore',c.explore))+
+        pair(num('Design and notes','design',c.design)+num('Project files','code',c.code))+
+        pair(num('Tool results','explore',c.explore)+select('Large tool replies','resultMode',resultModes,c.resultMode))+
+        '<p>For long file lists, searches and command output, agents can request specific lines during this session. Each lookup uses one tool call.</p>'+
         pair(num('Warn at %','warn',c.warn)+num('Compact at %','compact',c.compact))+
         '<p>Token counts are estimates. The current request, acceptance criteria and review patch stay intact. Optional content is shortened first.</p>'+
         pair(select('Product vision','vision',modes,c.vision)+select('Architecture','architecture',modes,c.architecture)+
@@ -169,12 +176,13 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
           <p>${entries(rights,(k,v)=>v+' '+choices[a.access[k]].toLowerCase()+' · ')}HATT controls Git</p>
           <p>Codex shell · ${env.environment!=='docker' && env.codexShell==='sandbox'?'Sandboxed local commands beyond the allowlist':'Off'}</p>
           <p>${n(c.window)} context · ${b.tokens?n(b.tokens)+' tokens':'No token cap'} · ${b.usd?'$'+b.usd:'No USD cap'}</p>
+          <p>Large tool replies · ${resultModes[c.resultMode]}</p>
           <pre>${esc(JSON.stringify({...a,environment:env.environment,codexShell:env.codexShell,image:env.image,cpus:env.cpus,memory:env.memory,context:c,budget:b},null,2))}</pre></details>`
       }).join('')}</details>`
   }
   function logs(r) {
     if(!r.policy)return ''
-    const c=r.context,b=r.policy.budget
+    const c=r.context,b=r.policy.budget,results=r.resultStats
     return `${r.waiting?'<p>Waiting for a free agent slot.</p>':''}
       <h3>${environments[r.policy.environment]} · ${r.execution==='harness'?'Native session':(r.turns||0)+' '+(r.demo?'scripted':'model')+' '+(r.turns===1?'reply':'replies')} · ${r.operations||0} of ${b.calls} tools</h3>
       ${r.isolation==='mxc'?'<p>Windows MXC · Isolated process</p>':''}
@@ -183,6 +191,8 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       ${c?`<p>Estimated input ${n(c.input)} + ${n(r.policy.context.reserve)} reserved for output · ${c.percent}% of ${n(r.policy.context.window)}${c.compacted?' · Optional context shortened':''}${c.warning?' · Near context limit':''}</p>
         <details><summary>Context sources</summary><p>Required task and instructions · ${n(c.core)}</p>${c.sources.map(s=>item(esc(s.label)+(s.clipped?' (excerpt)':''),n(s.tokens))).join('')}${c.omitted.length?'<p>Omitted · '+esc(c.omitted.join(', '))+'</p>':''}</details>`:''}
       ${r.itemId && r.before?`<p>Prior request usage · ${r.before.tokens==null?'Tokens unknown':n(r.before.tokens)+' tokens'} · ${r.before.usd==null?'Cost unknown':'$'+r.before.usd.toFixed(4)}</p>`:''}
+      ${results?`<p>Searchable tool replies · Excerpted ${n(results.saved)} · Lookups ${n(results.lookups)}<br>
+        Bytes · Stored ${n(results.storedBytes)} · Previews ${n(results.previewBytes)} · Lookup replies ${n(results.lookupBytes)}</p>`:''}
       ${r.tools?.length?`<details><summary>Tool and permission log (${r.tools.length})</summary>${r.tools.map(t=>`<p><b>${esc(t.name)} · ${esc(t.decision)}</b> ${esc(t.detail)}</p>`).join('')}</details>`:''}
       <details><summary>Frozen run settings</summary><pre>${esc(JSON.stringify(r.policy,null,2))}</pre></details>`
   }

@@ -23,10 +23,10 @@ You approve the plan and assign work to Claude Code, Codex or a custom agent. HA
 | [Usage and results](docs/guide.md#usage-and-results) | Compare agent outcomes, review session costs and track subscription limits. |
 
 <details>
-<summary>Browse 25 guide topics</summary>
+<summary>Browse 26 guide topics</summary>
 
 - **Projects and planning** · [Connect a project](docs/guide.md#connect-a-project) · [Work board](docs/guide.md#work-board) · [Run a request](docs/guide.md#run-a-request) · [Project queues](docs/guide.md#project-queues)
-- **Agents and permissions** · [Assign agents](docs/guide.md#assign-agents) · [Model selection](docs/guide.md#model-selection) · [Claude Code and Codex sessions](docs/guide.md#claude-code-and-codex-sessions) · [Run controls](docs/guide.md#run-controls) · [Custom agents](docs/guide.md#custom-agents)
+- **Agents and permissions** · [Assign agents](docs/guide.md#assign-agents) · [Model selection](docs/guide.md#model-selection) · [Claude Code and Codex sessions](docs/guide.md#claude-code-and-codex-sessions) · [Run controls](docs/guide.md#run-controls) · [Searchable tool replies](docs/guide.md#searchable-tool-replies) · [Custom agents](docs/guide.md#custom-agents)
 - **Project tests** · [Discover existing tests](docs/guide.md#discover-existing-tests) · [Run one test](docs/guide.md#run-one-test) · [Try a controlled change](docs/guide.md#try-a-controlled-change) · [Replay a result](docs/guide.md#replay-a-result)
 - **Checks and review** · [Project checks](docs/guide.md#project-checks) · [Notes and revisions](docs/guide.md#notes-and-revisions) · [Review and recovery](docs/guide.md#review-and-recovery) · [Interrupted reviews](docs/guide.md#interrupted-reviews)
 - **Merging and playtests** · [Merge locally](docs/guide.md#merge-locally) · [Record a playtest](docs/guide.md#record-a-playtest)

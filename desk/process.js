@@ -32,7 +32,7 @@ export function executable(name) {
 }
 
 // No command line interpolation. Prompt text always goes through stdin.
-export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2 ** 21, clip = false, captureFailure = false, onLine, onEvent, environment = env } = {}) {
+export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2 ** 21, clip = false, captureFailure = false, capture, onLine, onEvent, environment = env } = {}) {
   signal?.throwIfAborted()
   const binary = executable(file)
   return new Promise((resolve, reject) => {
@@ -86,6 +86,10 @@ export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2
       signal?.removeEventListener('abort', cancel)
       const output = Buffer.concat(stdout).toString('utf8')
       const diagnostic = Buffer.concat(stderr).toString('utf8')
+      // Only an interactive tool can opt in to this bounded, per-call snapshot.
+      // Use the collector's byte count even if the child printed the same marker.
+      if(capture && !stopped && Number.isInteger(code))
+        Object.assign(capture,{exitCode:code,stdout:output,stderr:diagnostic,truncated:size>max})
       if (stopped || code !== 0) {
         const error=new Error(stopped || (diagnostic + '\n' + output).trim().slice(-5000) || `${file} exited ${code}`)
         if(captureFailure) {

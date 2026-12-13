@@ -20,6 +20,8 @@ import { setupSample } from '../sample.js'
 import { defaultsFor,policyFor,permitted } from '../policy.js'
 import { applyEdit } from '../sandbox.js'
 import { handoffCheck } from '../runner.js'
+import { harnessTools,openTools } from '../harness-tools.js'
+import { resultSession } from '../tool-results.js'
 import { codexWindows,claudeWindows,snapshot as quotaSnapshot,Subscriptions } from '../subscriptions.js'
 import { classify,parseFinding } from '../convergence.js'
 import { hints,learning,vaultProjects } from '../insights.js'
@@ -321,6 +323,261 @@ test('scoped Codex tools recover from an invalid read and accept line zero insid
   assert.equal(r.operations,2)
 })
 
+const searchArgs={text:'result-fixture',prefix:'results/'}
+const searchFile='results/lines.txt'
+const excludedSearchFile='results/excluded.txt'
+const searchLiteral='marker[1].value'
+async function searchFixture(w) {
+  const lines=Array.from({length:96},(_,i)=>{
+    const marker=i===29 || i===74?searchLiteral:i===14?'marker1Xvalue':'ordinary'
+    return searchArgs.text+' row '+(i+1)+' '+marker+' '+'.'.repeat(52)
+  })
+  mkdirSync(path.join(w.p.path,'results'))
+  writeFileSync(path.join(w.p.path,searchFile),lines.join('\n'))
+  writeFileSync(path.join(w.p.path,excludedSearchFile),searchArgs.text+' excluded fixture')
+  await commit(w.p.path,'Add search fixtures',true)
+  return lines
+}
+
+test('native searchable tool results page literal matches within one scoped session',async t=>{
+  const w=await workspace(t,invoke)
+  const lines=await searchFixture(w)
+  const policy=profile(w,'reader')
+  const defaultMode=policy.context.resultMode
+  assert.equal(defaultMode,'inline')
+  policy.exclude=[excludedSearchFile]
+  policy.context.resultMode='searchable'
+  policy.budget.calls=4
+
+  async function session(inspect) {
+    await saveProfile(w,'reader',policy)
+    w.desk.harnessProcess=async (dir,tool,args,{input})=>{
+      assert.equal(tool,'codex')
+      const url=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+      const {tools}=await rpc(url,'tools/list')
+      const request=(name,fields)=>rpc(url,'tools/call',{name,arguments:fields})
+      await inspect(request,tools.map(t=>t.name),input)
+      return fakeResult(tool,'Checked the scoped fixture.')
+    }
+    await w.call('dispatch',manual)
+    await settled(w.desk)
+    const [r]=await w.call('spawns')
+    assert.equal(r.status,'completed',r.error)
+    return w.call('spawn',{id:r.id})
+  }
+
+  let id
+  const saved=await session(async (request,names,input)=>{
+    assert.ok(names.includes('inspect_result'))
+    assert.match(input,/inspect_result/)
+    const read=await request('read',{path:searchFile,line:1})
+    assert.equal(read.content[0].text,lines.join('\n'))
+    const reply=await request('search',searchArgs)
+    assert.ok(!reply.isError,reply.content[0].text)
+    const excerpt=JSON.parse(reply.content[0].text)
+    assert.equal(excerpt.kind,'excerpt')
+    assert.equal(excerpt.failed,false)
+    assert.equal(excerpt.truncated,false)
+    assert.match(excerpt.first[0],/lines\.txt:1 /)
+    assert.ok(excerpt.last.some(line=>line.includes(lines.at(-1))))
+    assert.ok(!reply.content[0].text.includes(lines[54]))
+    assert.doesNotMatch(reply.content[0].text,/excluded fixture/)
+    id=excerpt.id
+    let next=1
+    for(const line of [30,75]) {
+      const reply=await request('inspect_result',{id,line:next,find:searchLiteral})
+      assert.ok(!reply.isError,reply.content[0].text)
+      const page=JSON.parse(reply.content[0].text)
+      assert.equal(page.match,line)
+      assert.equal(page.lines[line-page.line],searchFile+':'+line+' '+lines[line-1])
+      next=page.next
+    }
+  })
+  assert.equal(saved.operations,4)
+  assert.equal(saved.resultStats.saved,1)
+  assert.equal(saved.resultStats.lookups,2)
+  const {storedBytes,previewBytes,lookupBytes}=saved.resultStats
+  assert.ok(previewBytes>0 && lookupBytes>0 && previewBytes+lookupBytes<storedBytes)
+  assert.ok(!JSON.stringify(saved).includes(lines[54]))
+
+  policy.budget.calls=2
+  const last=await session(async (request,names)=>{
+    assert.ok(names.includes('inspect_result'))
+    assert.ok((await request('inspect_result',{id})).isError)
+    const search=await request('search',searchArgs)
+    assert.ok(search.content[0].text.includes(lines[54]))
+    assert.doesNotMatch(search.content[0].text,/excluded fixture/)
+  })
+  assert.equal(last.operations,2)
+  assert.equal(last.resultStats,undefined)
+
+  policy.context.resultMode=defaultMode
+  const inline=await session(async (request,names)=>{
+    assert.ok(!names.includes('inspect_result'))
+    const search=await request('search',searchArgs)
+    assert.ok(search.content[0].text.includes(lines[54]))
+  })
+  assert.equal(inline.operations,1)
+  assert.equal(inline.resultStats,undefined)
+})
+
+test('searchable web replies preserve UTF-8 across chunks and flag the capture limit',async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='searchable'
+  policy.access.web='allow'
+  const page='https://example.test/report'
+  policy.urls=[page]
+  await saveProfile(w,'reader',policy)
+  const header='\ufeff🧿 report'
+  const original=globalThis.fetch
+  let body=header
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url!==page)return original(url,options)
+    const bytes=Buffer.from(body)
+    return new Response(new ReadableStream({start(controller) {
+      controller.enqueue(bytes.subarray(0,5))
+      controller.enqueue(bytes.subarray(5))
+      controller.close()
+    }}),{headers:{'content-type':'text/plain'}})
+  })
+  w.desk.harnessProcess=async (dir,tool,args)=>{
+    const url=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+    const read=async ()=>(await rpc(url,'tools/call',{name:'web',arguments:{index:0}})).content[0].text
+    assert.equal(await read(),header)
+    body=(header+'\n'+'row\n'.repeat(4000)).slice(0,16000)
+    const exact=JSON.parse(await read())
+    assert.equal(exact.first[0],header)
+    assert.equal(exact.truncated,false)
+    body+='x'
+    const clipped=JSON.parse(await read())
+    assert.equal(clipped.truncated,true)
+    assert.deepEqual(clipped.last,exact.last)
+    body='x'.repeat(16001)
+    assert.equal(await read(),'x'.repeat(16000)+'\n[truncated]')
+    return fakeResult(tool,'Checked the approved page.')
+  }
+  await w.call('dispatch',manual)
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.resultStats.saved,2)
+})
+
+test('searchable file searches report matches outside the captured part of a line',async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='searchable'
+  policy.budget.calls=3
+  await saveProfile(w,'reader',policy)
+  const text='matched-beyond-240'
+  const prefix='long-lines.txt'
+  writeFileSync(path.join(w.p.path,prefix),('x'.repeat(270)+text+'\n').repeat(15))
+  await commit(w.p.path,'Add long matching lines',true)
+  w.desk.harnessProcess=async (dir,tool,args)=>{
+    const url=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+    const request=async (name,fields)=>(await rpc(url,'tools/call',{name,arguments:fields})).content[0].text
+    const preview=JSON.parse(await request('search',{text,prefix}))
+    assert.equal(preview.truncated,true)
+    const miss=JSON.parse(await request('inspect_result',{id:preview.id,find:text}))
+    assert.equal(miss.match,null)
+    assert.equal(miss.truncated,true)
+    const final=await request('search',{text,prefix})
+    assert.match(final,/long-lines\.txt:15 .*\n\[truncated\]$/)
+    return fakeResult(tool,'Checked truncated lines.')
+  }
+  await w.call('dispatch',manual)
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,3)
+})
+
+test('searchable replies exclude launcher errors and preserve the budget for queued calls',async t=>{
+  const policy=defaultsFor('worker'),signal=new AbortController().signal
+  policy.environment='docker'
+  policy.tests=[['example']]
+  policy.context.resultMode='searchable'
+  const results=resultSession(signal)
+  let remaining=4
+  const ctx={gateway:temp(t),policy,signal,results,remaining:()=>remaining,role:'worker',phase:'work',config:{worker:{tool:'claude'}}}
+  const output='setup details\n'.repeat(400)
+  const waiting=Promise.withResolvers()
+  const bridge=await openTools(ctx,harnessTools(ctx),async (scope,op,capture)=>{
+    if(remaining===3) {
+      Object.assign(capture,{exitCode:125,stdout:'',stderr:output})
+      throw Error(output)
+    }
+    if(remaining===1) {
+      waiting.resolve()
+      await until(()=>scope.remaining()===0)
+    }
+    return scope.results.present(output,{remaining:scope.remaining()})
+  },()=>remaining--)
+  t.after(()=>bridge.close())
+  const request=()=>rpc(bridge.url,'tools/call',{name:'test',arguments:{index:0}})
+  const error=await request()
+  assert.equal(error.isError,true)
+  assert.equal(error.content[0].text,output.slice(0,3000))
+  assert.ok((await rpc(bridge.url,'tools/call',{name:'inspect_result',arguments:{}})).isError)
+  assert.equal(remaining,2)
+  const first=request()
+  await waiting.promise
+  for(const response of await Promise.all([first,request()]))assert.equal(response.content[0].text,output)
+  assert.equal(results.stats().saved,0)
+})
+
+for(const docker of [false,true])test('searchable failed diagnostics preserve the '+(docker?'Docker':'MXC')+' failure and capture limit',
+  docker?{skip:!process.env.HATT_DOCKER_TEST}:requiresMxc,async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='searchable'
+  policy.budget.calls=3
+  if(docker) {
+    policy.environment='docker'
+    policy.access.test='allow'
+    policy.tests=[['node','-e',"process.stderr.write('  setup line\\n'.repeat(400)+'missing-value\\n'+'final line\\n'.repeat(600)); process.exitCode=7"],
+      ['node','-e',"process.stdout.write('ready\\n'.repeat(600)+'[output truncated]')"]]
+  } else policy.codexShell='sandbox'
+  await saveProfile(w,'reader',policy)
+  w.desk.harnessProcess=async (dir,tool,args)=>{
+    const url=docker?cliUrl(args):args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+    const success=docker?{name:'test',arguments:{index:1}}:
+      {name:'command',arguments:{command:"[Console]::Write(('ready'+[char]10)*600+'[output truncated]')"}}
+    const ok=await rpc(url,'tools/call',success)
+    assert.ok(!ok.isError,ok.content[0].text)
+    const summary=JSON.parse(ok.content[0].text)
+    assert.equal(summary.failed,false)
+    assert.equal(summary.truncated,false)
+    assert.equal(summary.last.at(-1),'[output truncated]')
+    const operation=docker?{name:'test',arguments:{index:0}}:
+      {name:'command',arguments:{command:"1..400 | ForEach-Object { 'setup line' }; 'missing-value'; 1..2000 | ForEach-Object { 'final line' }; exit 7"}}
+    const reply=await rpc(url,'tools/call',operation)
+    assert.equal(reply.isError,true)
+    const excerpt=JSON.parse(reply.content[0].text)
+    assert.equal(excerpt.failed,true)
+    assert.equal(excerpt.truncated,!docker)
+    assert.match(excerpt.first[0],/Exit code 7/)
+    if(docker)assert.equal(excerpt.first[1],'  setup line')
+    assert.doesNotMatch(reply.content[0].text,/missing-value/)
+    const lookup=await rpc(url,'tools/call',{name:'inspect_result',arguments:{id:excerpt.id,find:'missing-value'}})
+    assert.ok(!lookup.isError,lookup.content[0].text)
+    const page=JSON.parse(lookup.content[0].text)
+    assert.equal(page.failed,true)
+    assert.equal(page.truncated,!docker)
+    assert.equal(page.lines[page.match-page.line].trim(),'missing-value')
+    return fakeResult(tool,'Observed an unsuccessful command.')
+  }
+  await w.call('dispatch',{...manual,connectionId:docker?'audit':'read'})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,3)
+  assert.equal(r.resultStats.saved,2)
+  assert.equal(r.resultStats.lookups,1)
+  assert.equal(w.item.status,'inbox')
+})
+
 test('native harness failures, scope violations and over-budget edits never reach the clone',async t=>{
   const w=await workspace(t,invoke)
   const policy=profile(w,'worker')
@@ -422,6 +679,50 @@ async function scripted(w,source) {
   return w.call('library',{key:'connections',version:w.desk.state.library.version,record:{
     name:'Test model',tool:'custom',program:process.execPath,args:[program],format:'json',model:'test',effort:'medium',inputRate:2,outputRate:10}})
 }
+test('searchable tool results stay compact across custom CLI turns',requiresMxc,async t=>{
+  const w=await workspace(t,invoke)
+  const lines=await searchFixture(w)
+  const policy=profile(w,'reader')
+  policy.exclude=[excludedSearchFile]
+  policy.context.resultMode='searchable'
+  policy.budget.calls=3
+  await saveProfile(w,'reader',policy)
+  const id=await scripted(w,`const assert=require('node:assert/strict')
+    const history=input.split('\\n').filter(line=>line.startsWith('{"request":')).map(line=>JSON.parse(line))
+    const result=op=>JSON.parse(history.find(entry=>entry.request.op===op).result)
+    assert.ok(!input.includes(${JSON.stringify(lines[54])}))
+    assert.ok(!input.includes('excluded fixture'))
+    if(input.includes('Tool results 3')) {
+      assert.match(input,/No tool calls remain/)
+      const page=result('inspect_result')
+      assert.equal(page.lines[page.match-page.line],${JSON.stringify(searchFile+':30 '+lines[29])})
+      assert.equal(result('search').kind,'excerpt')
+      respond('Found the scoped match.')
+    } else if(input.includes('Tool results 2')) {
+      assert.match(input,/Tool calls remaining: 1 of 3/)
+      assert.match(result('inspect_result').error,/No such result/)
+      const preview=result('search')
+      assert.equal(preview.kind,'excerpt')
+      respond({hatt:[{op:'inspect_result',id:preview.id,find:${JSON.stringify(searchLiteral)}}]})
+    } else if(input.includes('Tool results 1')) {
+      respond({hatt:[{op:'inspect_result',id:'expired'}]})
+    } else {
+      assert.match(input,/"op":"inspect_result"/)
+      respond({hatt:[${JSON.stringify({op:'search',...searchArgs})}]})
+    }`)
+  await w.call('dispatch',{...manual,connectionId:id})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,3)
+  assert.equal(r.turns,4)
+  assert.equal(r.tokens,680)
+  assert.equal(r.resultStats.saved,1)
+  assert.equal(r.resultStats.lookups,1)
+  const logged=await w.call('spawn',{id:r.id})
+  assert.ok(!JSON.stringify(logged).includes(lines[54]))
+})
+
 test('a text-only CLI can inspect, edit and ship to review through the broker without direct checkout access',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
