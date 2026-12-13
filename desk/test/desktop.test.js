@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
-import {mkdtempSync,rmSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join,resolve} from 'node:path'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 
@@ -19,7 +19,10 @@ test('desktop pipes preserve request IDs, workspace lock, evidence and safe quit
     rmSync(home,{recursive:true,force:true,maxRetries:3})
   })
   function start() {
-    const child=spawn(process.execPath,['desk/desktop.js'],{windowsHide:true,env:{...process.env,HATT_HOME:home}})
+    const runtime=process.env.HATT_TEST_PACKAGE && resolve(process.env.HATT_TEST_PACKAGE,'runtime')
+    const env={...process.env,HATT_HOME:home}
+    if(runtime)env.HATT_CLI=join(runtime,'hatt.exe')
+    const child=spawn(runtime?join(runtime,'node.exe'):process.execPath,['desk/desktop.js'],{windowsHide:true,cwd:runtime,env})
     const pending=new Map()
     let next=0
     const worker={process:child,closed:once(child,'close'),request(input,quit=false){
@@ -58,8 +61,69 @@ test('desktop pipes preserve request IDs, workspace lock, evidence and safe quit
   }
   const current=await request({action:'view'})
   assert.equal(current.value.project.items[0].status,'ready',current.value.project.items[0].error)
+  const settle=async()=>{
+    for(let n=0;n<300;n++){
+      const result=await request({action:'witnessActivity',project})
+      assert.ok(!result.error,result.error)
+      if(!result.value.job)return
+      await delay(100)
+    }
+    assert.fail('The desktop test job did not stop.')
+  }
+  // Use one of the reader's locked, already cached dependencies. Only the
+  // disposable Daybook workspace is changed, before its first capture.
+  if(process.env.HATT_WITNESS_RUST_LIVE==='1') {
+    const dir=join(home,'Daybook')
+    // App state can live below a different Rust project. Cargo must never
+    // discover that project's manifest as the parent of the isolated copy.
+    writeFileSync(join(home,'Cargo.toml'),'unrelated manifest')
+    const lock=readFileSync(new URL('../../Cargo.lock',import.meta.url),'utf8').replaceAll('\r\n','\n')
+    const item=lock.split('\n\n').find(section=>section.startsWith('[[package]]\nname = "itoa"\n'))
+    assert.ok(item)
+    mkdirSync(join(dir,'src'))
+    writeFileSync(join(dir,'Cargo.toml'),'[package]\nname = "daybook"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nitoa = "1"\n')
+    writeFileSync(join(dir,'Cargo.lock'),'version = 4\n\n[[package]]\nname = "daybook"\nversion = "0.1.0"\ndependencies = ["itoa"]\n\n'+item+'\n')
+    writeFileSync(join(dir,'src/lib.rs'),[
+      'fn day() -> u16 { 23 }',
+      '#[test]',
+      'fn prints_day() {',
+      '    assert_eq!(itoa::Buffer::new().format(day()), "23");',
+      '}',
+    ].join('\n'))
+  }
+  const scan=await request({action:'witnessDiscover',project})
+  assert.ok(scan.value?.id,scan.error)
+  await settle()
+  const {value:view}=await request({action:'witness',project})
+  assert.ok(view.snapshot,view.error)
+  const selected=view.snapshot.tests.find(row=>row.name==='pads month and day')
+  assert.ok(selected)
+  assert.deepEqual(view.snapshot.implementations.node,['daybook.mjs'])
+  let run
+  if(process.env.HATT_WITNESS_LIVE==='1') {
+    run=await request({action:'witnessStart',project,snapshotId:view.snapshot.id,testId:selected.id,
+      assertionLine:selected.assertions[0].line,change:{path:'daybook.mjs',find:"padStart(2, '0')",text:"padStart(2, '9')"}})
+    assert.ok(run.value?.id,run.error)
+    await settle()
+  }
+  let rust
+  if(process.env.HATT_WITNESS_RUST_LIVE==='1') {
+    const test=view.snapshot.tests.find(row=>row.name==='prints_day')
+    assert.ok(test)
+    rust=await request({action:'witnessStart',project,snapshotId:view.snapshot.id,testId:test.id,
+      assertionLine:test.assertions[0].line,change:{path:'src/lib.rs',find:'{ 23 }',text:'{ 31 }'}})
+    assert.ok(rust.value?.id,rust.error)
+    await settle()
+  }
   assert.equal((await request(null,true)).value,true)
   const reopened=start()
   assert.equal((await reopened({action:'view'})).value.project.id,project)
+  const restored=await reopened({action:'witness',project})
+  assert.equal(restored.value.snapshot.id,view.snapshot.id)
+  for(const experiment of [run,rust].filter(Boolean)) {
+    const result=await reopened({action:'witnessRecord',project,id:experiment.value.id})
+    assert.equal(result.value?.status,'detected',JSON.stringify(result))
+    assert.deepEqual(result.value.phases.map(phase=>phase.status),['passed','failed','passed'])
+  }
   assert.equal((await reopened(null,true)).value,true)
 })

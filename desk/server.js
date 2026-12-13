@@ -13,6 +13,8 @@ const staticFiles = { '/': ['index.html','text/html'], '/app.js':['app.js','text
   '/ferry/crossing.png':['ferry/crossing.png','image/png'],
   '/roster.js':['roster.js','text/javascript'],
   '/models.js':['models.js','text/javascript'],
+  '/witness.js':['witness.js','text/javascript'],
+  '/witness.css':['witness.css','text/css'],
   '/annotations.js':['annotations.js','text/javascript'],
   '/annotations.css':['annotations.css','text/css'],
   '/shipment.js':['shipment.js','text/javascript'],

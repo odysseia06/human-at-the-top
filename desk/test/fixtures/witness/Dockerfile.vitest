@@ -1,0 +1,5 @@
+FROM node:24.17.0-bookworm-slim
+
+WORKDIR /fixture-deps
+RUN npm install --ignore-scripts --no-fund --no-audit --no-package-lock vitest@4.1.0 vite@8.4.2 \
+    && mv node_modules /node_modules

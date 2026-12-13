@@ -25,6 +25,7 @@ import {seedPlaytests,mutatePlaytest} from './playtests.js'
 import {applyPlan,markPlanRead,planRevision,annotationContext,mutateAnnotation,annotationSuggestion,selectedAnnotations,
   recordAnnotationUse,annotationFollowup} from './annotations.js'
 import {followUp} from './convergence.js'
+import { Witness } from './witness.js'
 
 function project(dir, demo = false) {
   const config = defaults()
@@ -155,6 +156,7 @@ export class Desk {
     }
     this.save()
     this.db.exec('COMMIT')
+    this.witness = new Witness(this)
   }
   save() {
     this.state.seq++
@@ -409,6 +411,7 @@ export class Desk {
     if (action === 'connect') return this.connect(input)
     if (action === 'createProject') return this.createProject(input)
     const p = this.get(input.project)
+    if (action?.startsWith('witness')) return this.witness.handle(p,input)
     if(action==='permission') {
       const req=this.pending.get(input.ticket)
       requireThat(req && req.info.project===p.id && typeof input.allow==='boolean','This decision has expired.')

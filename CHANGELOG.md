@@ -7,6 +7,7 @@
 - Manage requests across local Git projects from a shared board. The queue stays active when the window closes to the system tray.
 - Assign implementation and review to Claude Code, Codex or a custom agent. Set project-specific file permissions, tool access and usage limits.
 - Inspect model choices and subscription usage. Refreshing the model list leaves approved runs unchanged.
+- Discover existing tests from the project sidebar. Inspect assertions and implementation links, run a selected test in isolation, try a reviewed source change and replay saved results across commits.
 
 ### Review and merge
 

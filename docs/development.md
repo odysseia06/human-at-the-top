@@ -30,6 +30,29 @@ The optional container tests require a running Docker engine and the local image
 
 For browser development, `npm run web` serves the same interface on IPv4 loopback at `http://127.0.0.1:4317`. Use `npm stop` to stop that server. Set `HATT_PORT` for both commands to change the port. Desktop and browser instances take an exclusive lock on the same workspace.
 
+## Project test fixtures
+
+Run `node --test desk/test/witness*.test.js` on Windows with the sandbox available. Set `HATT_WITNESS_LIVE=1` to exercise an end-to-end Node experiment on a disposable checkout. Set `HATT_WITNESS_TEST_RUNTIME=docker` to run the Node adapter cases in the stock Docker image. Set `HATT_WITNESS_GO_IMAGE` to an installed Linux Go image, such as `golang:1.26`, for the Go adapter case.
+
+For the optional Vitest and Python cases, build the fixture images once with network access. Test execution uses the resulting local images offline.
+
+```powershell
+docker build -f desk/test/fixtures/witness/Dockerfile.vitest -t hatt-witness-vitest-fixture:local desk/test/fixtures/witness
+docker build -f desk/test/fixtures/witness/Dockerfile.python -t hatt-witness-pytest-fixture:local desk/test/fixtures/witness
+$env:HATT_WITNESS_VITEST_IMAGE = 'hatt-witness-vitest-fixture:local'
+$env:HATT_WITNESS_PYTHON_IMAGE = 'hatt-witness-pytest-fixture:local'
+$env:HATT_WITNESS_LIVE = '1'
+node --test desk/test/witness*.test.js
+```
+
+For the Rust fixtures, use the installed default rustup toolchain with a working linker. The desktop worker case uses the locked `itoa` archive from the reader build. The Docker cases use an installed image. The two runtime switches work independently.
+
+```powershell
+$env:HATT_WITNESS_RUST_LIVE = '1'
+$env:HATT_WITNESS_RUST_IMAGE = 'rust:1.100.1-slim-bookworm'
+node --test desk/test/witness*.test.js desk/test/desktop.test.js
+```
+
 ## Updating the feature index
 
 Edit [the user guide](guide.md). Between the `features:start` and `features:end` comments, each level-two heading names an area. Its first paragraph supplies the summary in the README. A level-three heading adds a guide topic under that area. Use level four for subsections that need no index entry.

@@ -1050,6 +1050,11 @@ test('web server serves both Route SVGs and the original Ferry Office PNGs',asyn
   t.after(()=>server.close())
   const url='http://127.0.0.1:'+server.address().port
   assert.equal(await (await fetch(url+'/models.js')).text(),readFileSync(new URL('../../web/models.js',import.meta.url),'utf8'))
+  for(const file of ['witness.js','witness.css']) {
+    const res=await fetch(url+'/'+file)
+    assert.ok(res.ok)
+    assert.equal(await res.text(),readFileSync(new URL('../../web/'+file,import.meta.url),'utf8'))
+  }
   for(const file of ['logo.svg','mark.svg']) {
     const res=await fetch(url+'/'+file)
     assert.match(res.headers.get('content-type'),/^image\/svg\+xml\b/)

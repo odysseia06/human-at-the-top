@@ -41,7 +41,7 @@ If you keep project notes in Obsidian, select the folder for this project. Impor
 
 **Board** groups requests by stage. Select a project in the sidebar or view all projects together. Filter by request type or drag cards within a column to change the display order. This leaves the execution order unchanged.
 
-- **Changes** shows the diff. **Tests** highlights likely test additions and shows the recorded check output for the selected commit.
+- **Changes** shows the diff. The **Tests** tab inside a request highlights likely test additions and shows the recorded check output for the selected commit. Use [Tests in the sidebar](#project-tests) to explore the whole checkout.
 - **Routes** and **Timeline** show agent sessions, review rounds and timing. Select a linked author in **Discussion** or **Reviews** to inspect a specific call.
 - **Review & merge** opens the final diff for approval. After merging, open **Request & plan** to inspect the commit in **Catch Up**.
 
@@ -114,6 +114,53 @@ Use **Test Docker** to run a diagnostic with the local `node:24.17.0-bookworm-sl
 Choose **Custom CLI or local model runner** for a trusted self-contained executable that accepts the prompt on standard input. Custom programs run in offline MXC with an empty working directory. For an interpreter, HATT can grant read access to one absolute JS, Python or PowerShell script as the first argument. Programs needing a remote API, local model server or access to a user profile will fail. Never put credentials in the arguments or prompts.
 
 See the [custom command protocol](development.md#custom-command-protocol) for arguments, tool calls and response formats.
+
+## Project tests
+
+Find existing tests, inspect their assertions and check whether a selected test catches a specific change.
+
+### Discover existing tests
+
+Select a connected project, open **Tests** in the sidebar and choose **Discover tests**. You can do this before creating a request. Discovery reads the working tree without loading project code or contacting an agent. It captures eligible tracked changes and untracked files as well as committed files.
+
+Filter by file, suite, framework or test name. Select a test to see its declaration and captured assertions. Follow **Implementation links** to inspect the source. HATT infers these links from imports and calls. A link tells you where to look. Only a run can provide evidence of what executed.
+
+Discovery recognizes common JavaScript, TypeScript, Python, Go and Rust declarations. Generated names, conditional registrations and unusual test helpers can be missed or disabled. Check the discovery notices. A snapshot is limited to 30,000 candidate paths and 64 MiB of UTF-8 text, with at most 1 MiB per file. Large source files can be captured without being indexed. Discovery lists up to 5,000 tests.
+
+The implementer’s file scope applies. Ignored untracked files, dependency directories such as `node_modules` and `.venv`, links and common credential paths are excluded. Keep secrets outside the permitted files. **Discover again** refreshes the capture after edits or a new commit.
+
+### Run one test
+
+Choose **Run selected**. HATT runs a copy of the captured files in the implementer’s offline environment. The test framework can load project configuration, hooks and setup code. Use trusted projects. HATT checks the selected test’s identity and reports skipped, additional or ambiguous executions separately from a pass. A selected run has no effect on the required project check or merge approval.
+
+| Test | Execution requirements |
+| --- | --- |
+| Node.js `node:test` | The bundled Node runtime in Windows MXC or a prepared Node Docker image. |
+| Vitest | A prepared environment with Vitest 3–5 and dependencies resolvable from the source copy. For Docker, dependencies can live at `/node_modules` above `/work`. |
+| pytest and unittest | A usable isolated Python interpreter with dependencies installed. Use a Docker image with `python3` if the Windows launcher or Python packages are unavailable in MXC. |
+| Go | A top-level test in a captured module with an installed Go toolchain. Go runs offline with CGO disabled. Vendor any external dependencies. |
+| Rust | A standard `#[test]` in a Cargo library, binary or integration test. Use the installed default rustup toolchain and linker in Windows MXC or a local Linux Rust image with vendored dependencies. |
+| Other recognized tests, including Jest | Inspect captured code and assertions. Configure the [project check](#project-checks) for suite execution. |
+
+Set the implementer’s environment and permissions in **Agents → Run controls**. HATT uses an installed Docker image by ID for the whole experiment. It never downloads packages during a test or falls back to the host. Missing tools and dependencies appear in the recorded result.
+
+For Rust, choose **Discover again** if you captured the project before Cargo support was added. Keep the workspace and package manifests, source modules and lockfile in scope. Windows MXC can copy checksum-verified crates.io archives for packages listed in the captured `Cargo.lock` from the local sparse cache. It uses a fresh Cargo home. Both environments support a relative vendor directory configured in `.cargo/config.toml`. Other Cargo settings, custom test harnesses, ignored tests, expected panics and ambiguous module paths can prevent execution. Cargo can run build scripts and procedural macros inside the isolated copy.
+
+### Try a controlled change
+
+1. Select an assertion and choose **Experiment**. Choose an implementation file. Use a literal that occurs exactly once and provide its replacement. The test stays fixed.
+2. Choose **Review change** and inspect the proposed edit. For example, change the status returned for an unpaid invoice from `403` to `200`.
+3. Choose **Run experiment**. HATT runs the selected test on the original capture, a copy with the change and a fresh copy of the original. Each phase gets an equal share of the smaller of the project limit, implementer time limit and five minutes. **Cancel** stops the sequence.
+
+**Change detected** requires a passing control, a failure at the selected assertion and a passing restoration. **Change missed** means the test passed in all three copies. Both findings apply only to that test and change. A failed control stops the experiment. An unrelated failure, invalid change or missing result cannot establish detection.
+
+For Rust, select a direct `assert!`, `assert_eq!` or `assert_ne!`. HATT can verify a plain `assert!` with its default message or a fixed message. A formatted message such as `"{value}"` makes that assertion unavailable for experiments. Edit one implementation function body or constant initializer. If tests share the file, edit only code before the test section and keep the tests on their original lines. HATT checks Cargo’s build records for the test and edited source. A failure must match the selected test, source path, line and column. A compiled file alone cannot show that the test reached the edited line.
+
+### Replay a result
+
+Choose **View result** or open **Run history**. Inspect the captured test and implementation, reviewed change, phase output and any recorded expected and actual values. Replay verifies the saved evidence and starts no runner. Older snapshots remain available after changes to the checkout or a restart. HATT flags stale captures, damaged evidence and interrupted work.
+
+Captured source and test output are local application data in `desk.sqlite`. A new scan replaces an unused snapshot. Snapshots with run history are retained. Include the database in backups and protect it as you would the source.
 
 ## Checks and review
 

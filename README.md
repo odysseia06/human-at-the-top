@@ -16,16 +16,18 @@ You approve the plan and assign work to Claude Code, Codex or a custom agent. HA
 | --- | --- |
 | [Projects and planning](docs/guide.md#projects-and-planning) | Track work across repositories, define acceptance criteria and approve plans. |
 | [Agents and permissions](docs/guide.md#agents-and-permissions) | Choose providers and roles, restrict file and tool access and set spending limits. |
+| [Project tests](docs/guide.md#project-tests) | Find existing tests, inspect their assertions and check whether a selected test catches a specific change. |
 | [Checks and review](docs/guide.md#checks-and-review) | Inspect check results, compare independent reviews and request changes on specific lines. |
 | [Merging and playtests](docs/guide.md#merging-and-playtests) | Approve a local merge, record manual test results and open follow-up requests. |
 | [Catch Up](docs/guide.md#catch-up) | Trace a commit to the original request, review decisions and outstanding questions. |
 | [Usage and results](docs/guide.md#usage-and-results) | Compare agent outcomes, review session costs and track subscription limits. |
 
 <details>
-<summary>Browse 21 guide topics</summary>
+<summary>Browse 25 guide topics</summary>
 
 - **Projects and planning** · [Connect a project](docs/guide.md#connect-a-project) · [Work board](docs/guide.md#work-board) · [Run a request](docs/guide.md#run-a-request) · [Project queues](docs/guide.md#project-queues)
 - **Agents and permissions** · [Assign agents](docs/guide.md#assign-agents) · [Model selection](docs/guide.md#model-selection) · [Claude Code and Codex sessions](docs/guide.md#claude-code-and-codex-sessions) · [Run controls](docs/guide.md#run-controls) · [Custom agents](docs/guide.md#custom-agents)
+- **Project tests** · [Discover existing tests](docs/guide.md#discover-existing-tests) · [Run one test](docs/guide.md#run-one-test) · [Try a controlled change](docs/guide.md#try-a-controlled-change) · [Replay a result](docs/guide.md#replay-a-result)
 - **Checks and review** · [Project checks](docs/guide.md#project-checks) · [Notes and revisions](docs/guide.md#notes-and-revisions) · [Review and recovery](docs/guide.md#review-and-recovery) · [Interrupted reviews](docs/guide.md#interrupted-reviews)
 - **Merging and playtests** · [Merge locally](docs/guide.md#merge-locally) · [Record a playtest](docs/guide.md#record-a-playtest)
 - **Catch Up** · [Inspect a merged change](docs/guide.md#inspect-a-merged-change) · [Compare revisions](docs/guide.md#compare-revisions) · [Questions and reading progress](docs/guide.md#questions-and-reading-progress)

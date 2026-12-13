@@ -8,6 +8,7 @@ import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {createPlaytests} from './playtests.js'
 import {createDecisions} from './decisions.js'
+import {createWitness} from './witness.js'
 
 const $ = selector => document.querySelector(selector)
 const app = $('#app'), dialog = $('dialog')
@@ -20,7 +21,7 @@ const age = time => {
   return s < 60 ? 'Just now' : s < 3600 ? Math.floor(s/60)+'m ago' : s < 86400 ? Math.floor(s/3600)+'h ago' : new Date(time).toLocaleDateString()
 }
 const when = t => `<time title="${esc(new Date(t).toLocaleString())}">${age(t)}</time>`
-const labels = {board:'Board',chat:'Conversations',routes:'Routes',time:'Timeline',overview:'All projects',desk:'Decisions',work:'All work',catch:'Catch Up',roles:'Agents',learning:'Learning',usage:'Subscriptions'}
+const labels = {board:'Board',chat:'Conversations',routes:'Routes',time:'Timeline',tests:'Tests',overview:'All projects',desk:'Decisions',work:'All work',catch:'Catch Up',roles:'Agents',learning:'Learning',usage:'Subscriptions'}
 const desktop=window.__TAURI__?.core
 let testData, annotationData, shipmentData
 app.classList.toggle('compact',localStorage.getItem('hatt-compact')==='yes')
@@ -90,17 +91,18 @@ const evidence=createEvidence({esc,btn,nav,short})
 const playtests=createPlaytests({esc,short,when,nav,btn,field,area,select,modal,api,notice})
 const annotations=createAnnotations({esc,btn,area,section,modal,api,refresh,notice,nav,
   read:()=>({p,item:current(),tab})})
+const witness=createWitness({esc,api,isCurrent:id=>location.hash.split('/')[0]==='#tests'&&p?.id===id&&(!repoId()||repoId()===id)})
 function shell(body) {
   const selected=page==='item'?'chat':page==='brief'?'catch':page
   const all=['overview','learning','usage'].includes(page)||(['board','routes','time'].includes(page)&&!param)
   const routeFor=id=>['routes','time'].includes(id)?id+(page==='item'||(['time','routes'].includes(page)&&param)?'/'+param:all?'':'/project'):id
-  const links=[['board','board'],['chat','chat'],['routes','branch'],['time','time'],['roles','roles'],['catch','book'],
+  const links=[['board','board'],['chat','chat'],['routes','branch'],['time','time'],['tests','tests'],['roles','roles'],['catch','book'],
     ['overview','overview'],['desk','desk'],['learning','learning'],['usage','usage']]
   const total=state.projects.reduce((n,g)=>n+g.waiting,0)
   app.innerHTML=`<aside>
     <div class="brand"><a href="#board"><img src="/logo.svg" width="105" height="27" alt="HATT"></a><button data-do="collapse" class="plain" aria-label="Toggle sidebar">${icon('panel')}</button></div>
-    <nav>${links.map(([id,glyph])=>`<a class="${selected===id?'selected':''}" href="#${routeFor(id)}" title="${labels[id]}">${icon(glyph,19)}<span>${labels[id]}</span>${id==='board'&&total?`<small>${total}</small>`:''}</a>`).join('')}</nav>
-    <div class="projectShortcuts"><b>Projects</b>${state.projects.map(g=>btn('switch',g.name,'folder',!all&&g.id===p.id?'selected':'',`data-route="board/project" data-id="${g.id}" title="${esc(g.name)}"`)).join('')}</div>
+    <nav>${links.map(([id,glyph])=>`<a ${selected===id?'class="selected" aria-current="page"':''} href="#${routeFor(id)}" title="${labels[id]}">${icon(glyph,19)}<span>${labels[id]}</span>${id==='board'&&total?`<small>${total}</small>`:''}</a>`).join('')}</nav>
+    <div class="projectShortcuts"><b>Projects</b>${state.projects.map(g=>btn('switch',g.name,'folder',!all&&g.id===p.id?'selected':'',`data-route="${page==='tests'?'tests':'board/project'}" data-id="${g.id}" title="${esc(g.name)}"`)).join('')}</div>
     <div class="sideFoot">${btn('connect','Connect project','add','plain','title="Connect project"')}${desktop?btn('quit','Quit HATT','quit','plain','title="Quit HATT"'):''}
     <div><span class="dot"></span>${desktop?'Local desktop':'Local workspace'}</div></div>
     </aside>
@@ -110,8 +112,9 @@ function shell(body) {
     ${icon('next',14)}<span>${labels[selected]}</span>
     ${(!all&&p.demo||all&&state.projects.every(g=>g.demo))?'<span class="sample">Sample</span>':''}
     <div class="spacer"></div>${btn('search','','search','plain','aria-label="Search work and commits"')}${workspace.meters(state.usage)}</header>
-    <div class="content page-${page}">${!['desk','overview'].includes(page) && state.pending.length?`<div class="panel">${roster.approvals()}</div>`:''}${body}</div></main>`
+    <div class="content page-${page}">${!['desk','overview'].includes(page)?`<div id="approvals" class="panel" ${state.pending.length?'':'hidden'}>${roster.approvals()}</div>`:''}${body}</div></main>`
   workspace.position()
+  if(page==='tests')witness.mount($('#witness'),p)
   if(page==='item'&&tab==='tests')evidence.display()
   document.title=`${labels[selected]} · ${all?'HATT':p.name+' · HATT'}`
 }
@@ -367,12 +370,12 @@ async function refresh() {
   }
   if(version!==loading) return
   const details=[...document.querySelectorAll('details[open]')].map(d=>d.querySelector('summary').textContent)
-  shell(({board:workspace.board,chat:workspace.chats,routes:workspace.activity,time:workspace.activity,overview:globalView.overview,learning:globalView.learning,usage:globalView.usage,desk:dashboard,work,roles:agents,item:()=>itemPage(i),catch:history,brief:()=>briefPage(currentBrief())})[page]())
+  shell(({board:workspace.board,chat:workspace.chats,routes:workspace.activity,time:workspace.activity,tests:witness.render,overview:globalView.overview,learning:globalView.learning,usage:globalView.usage,desk:dashboard,work,roles:agents,item:()=>itemPage(i),catch:history,brief:()=>briefPage(currentBrief())})[page]())
   if(['board','usage','overview'].includes(page))updateUsage().catch(()=>{})
   if(page==='roles' && param==='connections')roster.models().catch(e=>notice(e.message,true))
   for(const d of document.querySelectorAll('details')) if(details.includes(d.querySelector('summary').textContent)) d.open=true
   clearTimeout(pollTimer)
-  pollTimer=setTimeout(poll,state.globalBusy?1400:6500)
+  pollTimer=setTimeout(poll,pollDelay())
 }
 async function updateUsage() {
   await globalView.update()
@@ -381,7 +384,18 @@ async function updateUsage() {
 }
 async function poll() {
   clearTimeout(pollTimer)
-  if(!busy && !dialog.open && !document.hidden && !document.activeElement.matches('input,select,textarea') &&
+  if(page==='tests' && !document.hidden) {
+    try {
+      const project=p.id
+      const pending=await witness.poll()
+      if(pending && page==='tests' && p.id===project && JSON.stringify(pending)!==JSON.stringify(state.pending)) {
+        state.pending=pending
+        const panel=$('#approvals')
+        panel.hidden=!pending.length
+        panel.innerHTML=roster.approvals()
+      }
+    } catch(e) { notice(e.message,true) }
+  } else if(!busy && !dialog.open && !document.hidden && !document.activeElement.matches('input,select,textarea') &&
     !(page==='roles' && (param==='defaults' || $('#rating')))) {
     try {
       const next=await api('view')
@@ -390,8 +404,9 @@ async function poll() {
     } catch(e) { notice(e.message,true) }
   }
   clearTimeout(pollTimer)
-  pollTimer=setTimeout(poll,state.globalBusy?1400:6500)
+  pollTimer=setTimeout(poll,pollDelay())
 }
+const pollDelay=()=>page==='tests'?witness.pollDelay():state.globalBusy?1400:6500
 
 function sliceForm(s={}) {
   return `<div class="slice">${field('Slice title','title',s.title)}${area('Acceptance criteria','criteria',s.criteria,3)}${btn('removeSlice','Remove slice','close','plain')}</div>`
@@ -446,7 +461,7 @@ async function action(el) {
     case 'refreshModels':case 'setupModel':case 'upgradeModel':
     case 'record':case 'copyRecord':case 'removeRecord':case 'dispatch':case 'stopTask': return roster.action(el)
     case 'menu': return app.classList.toggle('expanded')
-    case 'projects': return modal('Projects',btn('allProjects','All projects','board')+state.projects.map(project=>`<button type="button" data-do="switch" data-id="${project.id}" data-route="board/project" class="choice">${icon('folder')}<span>${esc(project.name)}${project.demo?' · Sample':''}<small>${esc(project.path)}</small></span><small>${project.waiting} waiting</small></button>`).join('')+btn('connect','Connect project','add'))
+    case 'projects': return modal('Projects',btn('allProjects','All projects','board')+state.projects.map(project=>`<button type="button" data-do="switch" data-id="${project.id}" data-route="${page==='tests'?'tests':'board/project'}" class="choice">${icon('folder')}<span>${esc(project.name)}${project.demo?' · Sample':''}<small>${esc(project.path)}</small></span><small>${project.waiting} waiting</small></button>`).join('')+btn('connect','Connect project','add'))
     case 'allProjects':dialog.close();workspace.reset();return go('board')
     case 'switch':
       workspace.reset()
@@ -641,5 +656,10 @@ document.addEventListener('keydown',e=>{
 })
 window.addEventListener('hashchange',()=>{if(dialog.open)dialog.close();window.scrollTo(0,0);refresh().catch(e=>notice(e.message,true))})
 window.addEventListener('hatt-busy',()=>notice('Finish or cancel active runs and merges before quitting.',true))
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state&&!dialog.open&&!busy)poll()})
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&state&&!dialog.open&&!busy) {
+    if(page==='tests')void witness.sync()
+    poll()
+  }
+})
 refresh().catch(e=>{ app.innerHTML=`<main>${warn(e.message)}<a href="/">Try again</a></main>` })

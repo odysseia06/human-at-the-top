@@ -88,7 +88,10 @@ export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2
       const diagnostic = Buffer.concat(stderr).toString('utf8')
       if (stopped || code !== 0) {
         const error=new Error(stopped || (diagnostic + '\n' + output).trim().slice(-5000) || `${file} exited ${code}`)
-        if(captureFailure) error.stdout=output
+        if(captureFailure) {
+          error.stdout=output
+          error.exitCode=stopped?null:code
+        }
         reject(error)
       } else resolve(output + (size > max ? '\n[output truncated]' : ''))
     })

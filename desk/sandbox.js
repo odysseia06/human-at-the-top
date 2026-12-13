@@ -87,21 +87,29 @@ export async function dockerStatus(image) {
   }
 }
 
-export function dockerArgs(policy,name,snapshot,args) {
+export const witnessGoBuild=Symbol('Witness Go build')
+export const witnessRustBuild=Symbol('Witness Rust build')
+
+export function dockerArgs(policy,name,snapshot,args,options={}) {
   requireThat(!snapshot.includes(','),'Use a temporary directory without commas.')
   return ['run','--rm','--name',name,'--pull=never','-i','--network=none','--read-only',
+    ...(name.startsWith('hatt-witness-')?['--label','hatt.witness='+name]:[]),
     '--cap-drop=ALL','--security-opt=no-new-privileges','--user=1000:1000','--pids-limit=128',
     '--cpus='+policy.cpus,'--memory='+policy.memory+'m','--memory-swap='+policy.memory+'m',
     '--mount','type=bind,source='+snapshot+',target=/input,readonly',
     '--tmpfs','/tmp:rw,nosuid,nodev,size=64m,mode=1777','--tmpfs','/work:rw,nosuid,nodev,size='+Math.floor(policy.memory/2)+'m,mode=1777',
+    ...(options[witnessGoBuild]===true?['--tmpfs','/witness-go:rw,nosuid,nodev,exec,size='+Math.floor(policy.memory/3)+'m,mode=0700,uid=1000,gid=1000']:[]),
+    ...(options[witnessRustBuild]===true?['--tmpfs','/witness-rust:rw,nosuid,nodev,exec,size='+Math.floor(policy.memory/2)+'m,mode=0700,uid=1000,gid=1000']:[]),
     '--env','HOME=/tmp','--workdir=/work','--entrypoint=/bin/sh',policy.imageId,
     '-ec','cp -R /input/. /work/ && exec "$@"','hatt',...args]
 }
 
 export async function container(dir,policy,files,command,options={}) {
   requireThat(/^sha256:[a-f0-9]{64}$/.test(policy.imageId),'Verify the Docker image first.')
-  const snapshot=mkdtempSync(path.join(tmpdir(),'hatt-input-'))
-  const name='hatt-'+randomUUID()
+  requireThat(!options.containerName || /^hatt-witness-[a-f0-9-]{36}$/.test(options.containerName),'Invalid test container.')
+  const parent=options.containerName && path.basename(path.dirname(dir))===options.containerName?path.dirname(dir):tmpdir()
+  const snapshot=mkdtempSync(path.join(parent,'hatt-input-'))
+  const name=options.containerName || 'hatt-'+randomUUID()
   try {
     let size=0
     for(const file of files) {
@@ -114,7 +122,7 @@ export async function container(dir,policy,files,command,options={}) {
       mkdirSync(path.dirname(dest),{recursive:true})
       copyFileSync(src,dest)
     }
-    try {return await run(root,'docker',dockerArgs(policy,name,snapshot,command),options)}
+    try {return await run(root,'docker',dockerArgs(policy,name,snapshot,command,options),options)}
     catch(error) {
       await run(root,'docker',['rm','-f',name],{seconds:8}).catch(()=>{})
       throw error
