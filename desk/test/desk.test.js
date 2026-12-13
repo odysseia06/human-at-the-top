@@ -3,7 +3,7 @@ import {requiresMxc} from './mxc.js'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import os from 'node:os'
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, realpathSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Desk } from '../desk.js'
 import { invocation, decode, verdict, invoke, toolBatch } from '../agents.js'
@@ -621,7 +621,8 @@ test('real offline Docker runs a scoped Daybook check and MCP tool without crede
 })
 
 function temp(t) {
-  const home=mkdtempSync(path.join(os.tmpdir(),'hatt-test-'))
+  // Windows can supply a short name or different casing for the temp directory.
+  const home=realpathSync.native(mkdtempSync(path.join(os.tmpdir(),'hatt-test-')))
   t.cleanups=[]
   t.after(()=>{
     for (const close of t.cleanups.reverse()) close()
