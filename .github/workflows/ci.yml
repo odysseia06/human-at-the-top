@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Hosted Windows runners don't have the Windows 11 MXC sandbox launcher.
+  HATT_SKIP_MXC: '1'
+
+jobs:
+  tests:
+    name: Reader and worker tests
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Check reader formatting
+        run: cargo fmt --check
+      - name: Lint reader
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test reader
+        run: cargo test --locked
+      - name: Set Git identity for temporary test repositories
+        run: |
+          git config --global user.name "HATT Tests"
+          git config --global user.email "hatt@example.invalid"
+      - name: Check documentation and test worker
+        run: npm test
+
+  desktop:
+    name: Windows desktop package
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Check desktop formatting
+        run: cargo fmt --manifest-path desktop/Cargo.toml --check
+      - name: Cache Tauri dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop -> ../target/desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build Windows package
+        run: npm run desktop:build
+      - name: Smoke test packaged reader and worker
+        env:
+          HATT_TEST_PACKAGE: target/HATT
+        run: node --test desk/test/desktop.test.js
+      - name: Lint desktop
+        run: cargo clippy --locked --manifest-path desktop/Cargo.toml --target-dir target/desktop --release --all-targets -- -D warnings

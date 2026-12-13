@@ -1,6 +1,7 @@
 import test from 'node:test'
+import {requiresMxc} from './mxc.js'
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
+import {execFileSync,spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -8,7 +9,17 @@ import {join,resolve} from 'node:path'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 
-test('desktop pipes preserve request IDs, workspace lock, evidence and safe quit', {timeout:90000}, async t=>{
+const runtime=process.env.HATT_TEST_PACKAGE && resolve(process.env.HATT_TEST_PACKAGE,'runtime')
+
+test('desktop worker loads and answers quit before opening a workspace',()=>{
+  const opts={cwd:runtime,encoding:'utf8',windowsHide:true,timeout:15000}
+  if(runtime)assert.match(execFileSync(join(runtime,'hatt.exe'),['--version'],opts),/^hatt /)
+  const reply=execFileSync(runtime?join(runtime,'node.exe'):process.execPath,['desk/desktop.js'],
+    {...opts,input:'{"id":42,"quit":true}\n'})
+  assert.deepEqual(JSON.parse(reply),{id:42,value:true})
+})
+
+test('desktop pipes preserve request IDs, workspace lock, evidence and safe quit', {...requiresMxc,timeout:90000}, async t=>{
   const home=mkdtempSync(join(tmpdir(),'hatt-desktop-'))
   const workers=[]
   t.after(async()=>{
@@ -19,7 +30,6 @@ test('desktop pipes preserve request IDs, workspace lock, evidence and safe quit
     rmSync(home,{recursive:true,force:true,maxRetries:3})
   })
   function start() {
-    const runtime=process.env.HATT_TEST_PACKAGE && resolve(process.env.HATT_TEST_PACKAGE,'runtime')
     const env={...process.env,HATT_HOME:home}
     if(runtime)env.HATT_CLI=join(runtime,'hatt.exe')
     const child=spawn(runtime?join(runtime,'node.exe'):process.execPath,['desk/desktop.js'],{windowsHide:true,cwd:runtime,env})

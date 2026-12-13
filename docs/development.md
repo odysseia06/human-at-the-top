@@ -30,6 +30,15 @@ The optional container tests require a running Docker engine and the local image
 
 For browser development, `npm run web` serves the same interface on IPv4 loopback at `http://127.0.0.1:4317`. Use `npm stop` to stop that server. Set `HATT_PORT` for both commands to change the port. Desktop and browser instances take an exclusive lock on the same workspace.
 
+## GitHub Actions
+
+[CI](../.github/workflows/ci.yml) runs two Windows jobs in parallel on pull requests and pushes to `main`. You can also start it from the Actions tab. Pushing another commit to a pull request cancels its previous run.
+
+- The **Reader and worker tests** job checks Rust formatting, runs Clippy with warnings treated as errors, runs the locked reader tests and calls `npm test` for documentation and worker tests.
+- The **Windows desktop package** job checks formatting and runs Clippy for the desktop crate, builds the release package and verifies that the bundled reader reports its version and the worker answers a quit request. CI does not launch the GUI or publish a build.
+
+Both jobs use Node.js 24 and the Rust toolchain in `rust-toolchain.toml`. Hosted tests set `HATT_SKIP_MXC=1` to skip cases that need the Windows 11 sandbox. Leave it unset for normal local testing. Run the full suite on a compatible machine for changes to isolation, checks or review recovery. Docker and live project tests remain opt-in.
+
 ## Project test fixtures
 
 Run `node --test desk/test/witness*.test.js` on Windows with the sandbox available. Set `HATT_WITNESS_LIVE=1` to exercise an end-to-end Node experiment on a disposable checkout. Set `HATT_WITNESS_TEST_RUNTIME=docker` to run the Node adapter cases in the stock Docker image. Set `HATT_WITNESS_GO_IMAGE` to an installed Linux Go image, such as `golang:1.26`, for the Go adapter case.
