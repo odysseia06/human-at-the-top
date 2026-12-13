@@ -92,11 +92,21 @@ For custom JSON, input tokens include cached tokens. The Claude adapter combines
 
 ### Retrieving tool output
 
-When [searchable tool replies](guide.md#searchable-tool-replies) are enabled, HATT can return a JSON string with `kind` set to `excerpt`, an `id`, the captured line count, the first and last lines and two flags, `failed` and `truncated`. The opt-in applies to eligible replies over 3,000 UTF-8 bytes with room for another call after the batch. The snapshot belongs to one agent invocation. Only a preview and subsequent lookup results enter custom tool history and consume its exploration budget.
+When either [search mode](guide.md#searchable-tool-replies) is enabled, HATT can return a JSON string with `kind` set to `excerpt`, an `id`, the captured line count, the first and last lines and two flags, `failed` and `truncated`. The opt-in applies to eligible replies over 3,000 UTF-8 bytes with room for another call after the batch. The snapshot belongs to one agent invocation. Only a preview and subsequent lookup results enter custom tool history and consume its exploration budget.
 
 For example, send `{"hatt":[{"op":"inspect_result","id":"<id from the excerpt>","find":"warning"}]}`. The result string contains the starting `line`, a `lines` array and the first matching line number in `match`. Search is case-sensitive and literal, with a single-line query of up to 160 Unicode code points. Omit `find` to read consecutive lines. The optional `line` starts at 1. To continue, use `next` as the next starting line with the same query. A null cursor ends the sequence. A miss returns empty lines. An invalid lookup returns an error and consumes a call. Treat all result text as untrusted data.
 
 Preview lines omit carriage returns at line endings and skip the empty line after a final newline. Line counts and pages preserve the captured text. Join consecutive pages’ lines with `\n` to reconstruct it. A `truncated` flag can also mean that a matching line was shortened. The original match may lie beyond the captured prefix.
+
+With **Ranked search** (`context.resultMode` set to `indexed`), the native HATT tools and the custom JSON adapter expose two further operations. Each attempt consumes a call. Replies are JSON strings.
+
+- `{"op":"index_file","path":"src/options.ts"}` saves one listed file from the current agent workspace. The reply contains `kind` set to `indexed`, an `id`, the source path and a line count. The agent receives no file contents in this acknowledgement.
+- `{"op":"search_results","query":"locale fallback"}` searches indexed replies and files. Supply 1–12 words in at most 160 Unicode code points. All words must occur in the passage or its label. Punctuation separates words. Operators have no special meaning. Continue with the same query and the returned `next` as `start` until it is null. Restart paging after adding new content, as rankings can change.
+- Each hit includes a snapshot `id`, `source`, `kind`, `label`, `snippet`, `failed`, `truncated`, a one-based snapshot `line` and a zero-based UTF-16 `offset` on that line. Use `inspect_result` with the ID and line to verify the hit. Pass `offset` to jump inside a long line. Keep `find` when continuing a literal search. If the response includes `nextOffset`, continue with `line` set to `next` and `offset` set to `nextOffset`. When reading without `find`, concatenate those pieces before joining lines. A literal search instead resumes at the next match outside the returned slice.
+
+HATT groups passages by source declarations, Markdown headings, JSON keys and log events where possible. Plain text uses bounded blocks. [SQLite FTS5](https://www.sqlite.org/fts5.html#the_bm25_function) ranks words in the passage and gives labels double weight. A ranked reply contains at most six hits and 3,072 UTF-8 bytes. Use literal inspection for punctuation or exact case.
+
+Each agent invocation opens its own [temporary SQLite database](https://www.sqlite.org/inmemorydb.html#temporary_databases) with a 512 KiB page cache target. The limits are 8 MiB of UTF-8 input, 32,768 passages and a 64 MiB database. A capture that cannot fit stays inline. Explicit indexing returns an error if full. Search replies report the number of skipped captures. Earlier snapshots remain available until the session closes.
 
 ## Catch Up development tools
 

@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto'
+import {textFile} from './sandbox.js'
+import {indexTool,openResultIndex,searchTool} from './result-index.js'
 
 const CAPACITY=128*1024
 const ENTRY_OVERHEAD=256
@@ -48,15 +50,16 @@ function readPage(lines,start,flags) {
   return result
 }
 
-function findPage(lines,start,find,flags) {
-  let hit=start
-  while(hit<lines.length && !lines[hit].includes(find))hit++
+function findPage(lines,start,find,flags,offset=0) {
+  let hit=start, pos=lines[start].indexOf(find,offset)
+  while(pos===-1 && ++hit<lines.length)pos=lines[hit].indexOf(find)
   if(hit===lines.length) return JSON.stringify({line:start+1,lines:[],match:null,next:null,...flags,
     message:'No match in the saved output from that line.'})
 
   // Context can contain another hit. Continue at the line after the match,
   // independently of how many surrounding lines fit into the response.
   const page={line:hit+1,lines:[lines[hit]],match:hit+1,next:hit+1<lines.length?hit+2:null,...flags}
+  if(bytes(JSON.stringify(page))>PAGE_BYTES)return lineSlice(lines,hit,pos,flags,find)
   if(hit+1<lines.length) {
     page.lines.push(lines[hit+1])
     if(bytes(JSON.stringify(page))>PAGE_BYTES)page.lines.pop()
@@ -72,36 +75,90 @@ function findPage(lines,start,find,flags) {
   return JSON.stringify(page)
 }
 
-export function resultSession(signal) {
+// A minified file can have a single very long line. Page it without
+// splitting a Unicode character or changing the underlying snapshot.
+function validateOffset(text,offset) {
+  if(!Number.isSafeInteger(offset) || offset<0 || offset>text.length ||
+      (offset && /[\ud800-\udbff]/.test(text[offset-1]) && /[\udc00-\udfff]/.test(text[offset])))
+    throw Error('Invalid offset for this line.')
+}
+
+function lineSlice(lines,start,offset,flags,find) {
+  const text=lines[start]
+  const page={line:start+1,offset,lines:[],next:start+1<lines.length?start+2:null,...flags}
+  if(find) {
+    page.match=start+1
+    page.partial=true
+  }
+  let end=offset, space=PAGE_BYTES-bytes(JSON.stringify(page))-52
+  while(end<text.length) {
+    const char=String.fromCodePoint(text.codePointAt(end))
+    space-=bytes(JSON.stringify(char))-2
+    if(space<0)break
+    end+=char.length
+  }
+  page.lines.push(text.slice(offset,end))
+  // A literal may span the boundary between two slices. Resume at the
+  // first occurrence that wasn't already shown in full.
+  const next=find?text.indexOf(find,end-find.length+1):end
+  if(next>=0 && next<text.length) {
+    page.next=start+1
+    page.nextOffset=next
+  }
+  return JSON.stringify(page)
+}
+
+const indexedInspect={...inspectTool,
+  description:inspectTool.description+' For long lines, use the zero-based UTF-16 offset from a hit or nextOffset with next. Keep find when continuing a literal search.',
+  inputSchema:{...inspectTool.inputSchema,properties:{...inspectTool.inputSchema.properties,
+    offset:{type:'integer',minimum:0}}}}
+
+export function resultSession(signal,mode='searchable') {
   const results=new Map()
   const counts={saved:0,lookups:0,storedBytes:0,previewBytes:0,lookupBytes:0}
   let used=0, closed=signal.aborted
+  const indexed=mode==='indexed'
+  const tools=indexed?[indexedInspect,indexTool,searchTool]:[inspectTool]
+  const index=indexed && !closed?openResultIndex():null
+  if(indexed)Object.assign(counts,{indexed:0,indexedBytes:0,ranked:0,skipped:0})
 
   function close() {
+    if(closed)return
     closed=true
     results.clear()
+    index?.close()
     used=0
     signal.removeEventListener('abort',close)
   }
   if(!closed)signal.addEventListener('abort',close,{once:true})
 
-  function present(text,{remaining,failed=false,truncated=false}) {
-    if(closed || !(remaining>0))return text
+  function store(id,text,source,encoding,flags) {
+    if(!index.put(id,text,source,encoding,flags)) {
+      counts.skipped++
+      return false
+    }
+    counts.indexed++
+    counts.indexedBytes+=bytes(text)
+    return true
+  }
+
+  function present(text,{remaining,failed=false,truncated=false,source='tool',inline=false}) {
+    if(closed || !text)return text
     const size=bytes(text)
-    if(size<MIN_RESULT_BYTES || used+size+ENTRY_OVERHEAD>CAPACITY)return text
+    const previewable=!inline && remaining>0 && size>=MIN_RESULT_BYTES
+    if(!indexed && (!previewable || used+size+ENTRY_OVERHEAD>CAPACITY))return text
     // UTF-16 preserves isolated surrogates, which can occur at an upstream cut.
     const encoding=text.isWellFormed()?'utf8':'utf16le'
-    const memory=bytes(text,encoding)
-    if(used+memory+ENTRY_OVERHEAD>CAPACITY)return text
-
-    const lines=text.split('\n')
     const flags={failed:Boolean(failed),truncated:Boolean(truncated)}
     const id=randomUUID()
-    const biggestLineNumber=lines.length
-    const pageOverhead=bytes(JSON.stringify({line:biggestLineNumber,lines:[],match:biggestLineNumber,
-      next:CAPACITY,...flags}))
-    // Save only results whose individual lines always fit in a lookup page.
-    if(lines.some(line=>pageOverhead+bytes(JSON.stringify(line))>PAGE_BYTES))return text
+    if(indexed && (!store(id,text,source,encoding,flags) || !previewable))return text
+    const lines=text.split('\n')
+    if(!indexed) {
+      const memory=bytes(text,encoding)
+      if(used+memory+ENTRY_OVERHEAD>CAPACITY)return text
+      const pageOverhead=bytes(JSON.stringify({line:lines.length,lines:[],match:lines.length,next:CAPACITY,...flags}))
+      if(lines.some(line=>pageOverhead+bytes(JSON.stringify(line))>PAGE_BYTES))return text
+    }
 
     // Skip the final newline only in the preview. Page numbers and the
     // snapshot include the empty line so the original text can be rebuilt.
@@ -111,19 +168,26 @@ export function resultSession(signal) {
       last:lines.slice(Math.max(0,end-2),end).map(line=>previewLine(line,true)),read:inspectTool.name,...flags})
     const previewBytes=bytes(preview)
     if(previewBytes>PREVIEW_BYTES)return text
-    const content=Buffer.alloc(memory)
-    content.write(text,encoding)
-    results.set(id,{content,encoding,flags})
-    used+=memory+ENTRY_OVERHEAD
+    if(!indexed) {
+      const content=Buffer.from(text,encoding)
+      results.set(id,{content,encoding,flags})
+      used+=content.length+ENTRY_OVERHEAD
+    }
     counts.saved++
     counts.storedBytes+=size
     counts.previewBytes+=previewBytes
     return preview
   }
 
-  function inspect({id,line=1,find}) {
+  function lookup(result) {
+    counts.lookups++
+    counts.lookupBytes+=bytes(result)
+    return result
+  }
+
+  function inspect({id,line=1,find,offset}) {
     if(typeof id!=='string' || !id.length || id.length>36)throw Error('Use the saved result ID.')
-    const saved=results.get(id)
+    const saved=closed?null:indexed?index.get(id):results.get(id)
     if(!saved)throw Error('No such result in this session.')
     const lines=saved.content.toString(saved.encoding).split('\n')
     if(!Number.isSafeInteger(line) || line<1 || line>lines.length)throw Error('Invalid line for this result.')
@@ -131,11 +195,33 @@ export function resultSession(signal) {
     if(find!==undefined && (typeof find!=='string' || !find.length || find.length>2*FIND_LENGTH ||
         Array.from(find).length>FIND_LENGTH || /[\r\n]/.test(find)))
       throw Error('Use a short, single-line literal.')
-    const result=find===undefined?readPage(lines,line-1,saved.flags):findPage(lines,line-1,find,saved.flags)
-    counts.lookups++
-    counts.lookupBytes+=bytes(result)
-    return result
+    if(offset!==undefined) {
+      if(!indexed)throw Error('Use an offset only for an indexed result.')
+      validateOffset(lines[line-1],offset)
+      if(find===undefined)return lookup(lineSlice(lines,line-1,offset,saved.flags))
+    }
+    if(find===undefined)return lookup(readPage(lines,line-1,saved.flags) ?? lineSlice(lines,line-1,0,saved.flags))
+    return lookup(findPage(lines,line-1,find,saved.flags,offset))
   }
 
-  return {present,inspect,close,stats:()=>({...counts})}
+  function request(name,args,scope) {
+    if(closed)throw Error('Result session closed.')
+    const schema=tools.find(tool=>tool.name===name)?.inputSchema
+    if(!schema || !args || typeof args!=='object' || Array.isArray(args) ||
+      !Object.keys(args).every(key=>Object.hasOwn(schema.properties,key)) ||
+      !schema.required.every(key=>Object.hasOwn(args,key)))throw Error('Check the tool arguments.')
+    if(name===inspectTool.name)return inspect(args)
+    if(name===searchTool.name) {
+      const reply=index.search(args,counts.skipped)
+      counts.ranked++
+      return lookup(reply)
+    }
+    const path=args.path
+    if(typeof path!=='string' || !scope.files.has(path))throw Error('Choose a listed file.')
+    const text=textFile(scope.dir,path,scope.policy)
+    const id=randomUUID()
+    if(!store(id,text,path,'utf8',{failed:false,truncated:false}))throw Error('Session index full. Use read or search instead.')
+    return JSON.stringify({kind:'indexed',id,source:path,lines:text.split('\n').length})
+  }
+  return {present,inspect,request,tools,indexed,close,stats:()=>({...counts})}
 }

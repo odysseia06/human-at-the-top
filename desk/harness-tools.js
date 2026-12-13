@@ -4,7 +4,6 @@ import {once} from 'node:events'
 import {stagedFiles} from './staging.js'
 import {requireThat} from './process.js'
 import {isolated} from './isolation.js'
-import {inspectTool} from './tool-results.js'
 import path from 'node:path'
 
 export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell==='sandbox' && policy.budget.calls>0
@@ -16,7 +15,7 @@ function failureReply(ctx,name,capture,fallback) {
   const {exitCode,stdout,stderr,truncated}=capture
   if(name==='command' ? /MXC launcher:/i.test(stderr+stdout) : [125,126,127].includes(exitCode))return fallback
   const text='Exit code '+exitCode+'\n'+stderr+(stderr && stdout && !stderr.endsWith('\n')?'\n':'')+stdout
-  const reply=ctx.results.present(text,{remaining:ctx.remaining(),failed:true,truncated})
+  const reply=ctx.results.present(text,{remaining:ctx.remaining(),failed:true,truncated,source:name})
   return reply===text?fallback:reply
 }
 
@@ -48,7 +47,8 @@ export function harnessTools({config,role,phase,policy,results}) {
     if(key==='mcp')properties.arguments={type:'object'}
     add(key,'Run the approved '+key+' by zero-based index. '+JSON.stringify(list),properties,['index'])
   }
-  if(results && tools.some(t=>['list','search','command','web','test','install'].includes(t.name)))tools.push(inspectTool)
+  if(results && (results.indexed || tools.some(t=>['list','search','command','web','test','install'].includes(t.name))))
+    tools.push(...results.tools)
   return tools
 }
 
@@ -70,12 +70,14 @@ export async function openTools(ctx,tools,operate,count) {
       const args=params?.arguments??{}
       const tool=tools.find(t=>t.name===name)
       requireThat(tool,'Unknown or disabled tool.')
+      if(ctx.results?.tools.includes(tool)) {
+        count(name,name==='index_file' && typeof args.path==='string'?args.path.slice(0,1024):'')
+        if(name==='index_file')scoped.files=stagedFiles(ctx.gateway,ctx.policy)
+        return {content:[{type:'text',text:ctx.results.request(name,args,scoped)}]}
+      }
       const schema=tool.inputSchema
-      const lookup=name===inspectTool.name && ctx.results
-      if(lookup)count(name,'')
       requireThat(args && typeof args==='object' && !Array.isArray(args) && Object.keys(args).every(k=>Object.hasOwn(schema.properties,k)) &&
         schema.required.every(k=>Object.hasOwn(args,k)),'Check the tool arguments.')
-      if(lookup)return {content:[{type:'text',text:ctx.results.inspect(args)}]}
       const op={...args,op:name}
       count(name,op.path||op.prefix||'')
       scoped.files=stagedFiles(ctx.gateway,ctx.policy)
@@ -86,7 +88,7 @@ export async function openTools(ctx,tools,operate,count) {
         const output=await isolated(ctx.gateway,shell,['-NoProfile','-NonInteractive','-Command',op.command],
           {signal,seconds:90,max:20000,clip:true,capture},{write:ctx.phase==='work'})
         const text=output||'Exit code 0'
-        const reply=ctx.results?.present(text,{remaining:scoped.remaining(),truncated:capture.truncated})??text
+        const reply=ctx.results?.present(text,{remaining:scoped.remaining(),truncated:capture.truncated,source:name})??text
         return {content:[{type:'text',text:reply}]}
       }
       const result=await operate(scoped,op,capture)

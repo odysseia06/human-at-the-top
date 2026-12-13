@@ -62,7 +62,11 @@ function guide({policy,phase,config,results},remaining,batchError) {
     {op:'list',prefix:'src/'},
     {op:'search',text:'literal string',prefix:'src/'}]
   if(results)options.push({op:'inspect_result',id:'excerpt id',find:'optional literal',line:1})
-  const lookup=results?'\nFor an excerpt, inspect_result reads a saved snapshot. Omit find to page by line. Use next as line to continue. Truncated output may omit matches. Each lookup costs one call.':''
+  let lookup=results?'\nFor an excerpt, inspect_result reads a saved snapshot. Omit find to page by line. Use next as line to continue. Truncated output may omit matches. Each lookup costs one call.':''
+  if(results?.indexed) {
+    options.push({op:'index_file',path:'listed file'},{op:'search_results',query:'plain words'})
+    lookup+='\nIndex a scoped file with index_file. search_results ranks passages across files you indexed and captured HATT replies in this session. Use 1–12 words, all required. Pass next as start for more hits. For inspect_result use the hit id and snapshot line, optionally offset. To continue a long line pass nextOffset as offset and next as line.'
+  }
   if(phase==='work' && a.edit!=='deny') options.push({op:'replace',path:'file',find:'unique original substring',text:'replacement'},
     {op:'patch',path:'file',edits:[{find:'first target',text:'replacement'},{find:'second target',text:'replacement'}]},
     {op:'create',path:'new file',text:'content'},{op:'remove',path:'file'})
@@ -112,7 +116,7 @@ async function operate(ctx,op,capture) {
   const index=op.index
   const reply=(text,{truncated=false,marked=false}={})=>{
     if(!ctx.results)return text
-    const value=ctx.results.present(text,{remaining:ctx.remaining(),truncated})
+    const value=ctx.results.present(text,{remaining:ctx.remaining(),truncated,source:op.op})
     if(truncated && !marked && value===text)return text+(text.endsWith('\n')?'':'\n')+'[truncated]'
     return value
   }
@@ -147,7 +151,12 @@ async function operate(ctx,op,capture) {
     const line=op.line??1
     requireThat(Number.isInteger(line) && line>=0,'Use a positive line number or omit it to read from the start.')
     const start=Math.max(0,line-1)
-    return textFile(dir,name,policy).split('\n').slice(start,start+300).join('\n').slice(0,20000)
+    const lines=textFile(dir,name,policy).split('\n')
+    const page=lines.slice(start,start+300).join('\n')
+    const output=page.slice(0,20000)
+    if(ctx.results?.indexed)ctx.results.present(output,{source:'read from '+(start+1)+' · '+name,inline:true,
+      truncated:start>0 || start+300<lines.length || page.length>20000})
+    return output
   }
   if(editOps.includes(op.op)) {
     requireThat(phase==='work','Read-only task. File edits are disabled.')
@@ -228,7 +237,8 @@ export async function runAgent(desk,p,item,call,spawn) {
     if(managed)gateway=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-model-')))
     const files=new Set(await manifest(dir,policy,signal))
     if(p.demo && phase==='work') requireThat(files.has('daybook.mjs') && files.has('daybook.test.mjs'),'Daybook needs both example files.')
-    if(managed && phase!=='route' && budget.calls>=2 && context.resultMode==='searchable')results=resultSession(signal)
+    if(managed && phase!=='route' && budget.calls>=2 && ['searchable','indexed'].includes(context.resultMode))
+      results=resultSession(signal,context.resultMode)
     const ctx={...call,dir,signal,policy,files,permission,setup:[],home:desk.home,results}
     if(managed)meter.publish({isolation:'mxc'})
     await inspectPatch(ctx,policy)
@@ -283,13 +293,12 @@ export async function runAgent(desk,p,item,call,spawn) {
         meter.publish({operations:total})
         if(['list','read','search'].includes(op.op))meter.tool(op.op,String(op.path||op.text||op.prefix||''),'allow')
         let value
-        if(op.op==='inspect_result') {
-          requireThat(results,'Result lookup is disabled.')
+        if(['inspect_result','index_file','search_results'].includes(op.op)) {
+          requireThat(results?.tools.some(tool=>tool.name===op.op),'Result lookup is disabled.')
           const {op:_,...args}=op
-          meter.tool(op.op,'','requested')
+          meter.tool(op.op,op.op==='index_file' && typeof args.path==='string'?args.path.slice(0,1024):'','requested')
           try {
-            requireThat(Object.keys(args).every(key=>['id','find','line'].includes(key)),'Check the lookup arguments.')
-            value=results.inspect(args)
+            value=results.request(op.op,args,ctx)
           } catch(error) {
             value=JSON.stringify({error:error.message})
           }
@@ -314,6 +323,6 @@ export async function runAgent(desk,p,item,call,spawn) {
     results?.close()
     desk.slots.delete(spawn.id)
     if(gateway)rmSync(gateway,{recursive:true,force:true,maxRetries:3})
-    if(results?.stats().saved)meter.publish({resultStats:results.stats()})
+    if(results?.indexed || results?.stats().saved)meter.publish({resultStats:results.stats()})
   }
 }

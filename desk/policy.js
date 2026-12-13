@@ -31,7 +31,7 @@ function pick(v,options,label) {
   return v
 }
 function resultMode(mode='inline') {
-  return pick(mode,['inline','searchable'],'tool reply mode')
+  return pick(mode,['inline','searchable','indexed'],'tool reply mode')
 }
 function list(values,fn,max=30) {
   requireThat(Array.isArray(values) && values.length<=max,'Supply a list with up to '+max+' entries.')

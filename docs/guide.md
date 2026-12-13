@@ -111,15 +111,21 @@ Use **Test Docker** to run a diagnostic with the local `node:24.17.0-bookworm-sl
 
 ### Searchable tool replies
 
-Open **Agents → Run controls**, select an agent type and edit **Context window**. Set **Large tool replies** to **Searchable excerpts** and choose **Save context**. New and existing profiles default to **Inline**. The selected context profile applies to future sessions.
+Open **Agents → Run controls**, select an agent type and edit **Context window**. Choose a mode under **Large tool replies** and select **Save context**. The setting applies to future sessions. Both search modes require a tool budget of at least two calls.
 
-Use this when an agent is likely to need just a few lines from a long report. For example, it can look up a warning in a build log without running the build again. HATT returns the opening and closing lines with a temporary ID. The agent can search that snapshot for an exact phrase or request more lines. Each lookup costs one tool call. Leave replies inline for agents that need to read everything or have very few calls.
+| Mode | When to use it | What the agent gets |
+| --- | --- | --- |
+| **Inline** (default) | The agent needs most of the text or has very few calls. | The usual tool reply. |
+| **Searchable excerpts** | The agent needs a few lines from one long report. | Opening and closing lines with an ID for exact phrase searches and paging. HATT keeps up to 128 KiB in memory and leaves replies with oversized lines inline. |
+| **Ranked search** | The agent needs to connect evidence across several replies or files. | Excerpts plus a temporary search index for this session. HATT ranks passages by relevance and returns the source, line and a short snippet. |
 
-- Eligible replies come from HATT file lists, searches, approved web pages, offline shell commands and Docker tests or setup. File reads, edits, external MCP responses and tools handled directly by the provider CLI keep their usual behavior.
-- HATT keeps small results inline. It also skips excerpts when there is no call left for a lookup, a line cannot fit in a page or the session’s 128 KiB store is full. The original output limits still apply.
-- A lookup searches only captured text. HATT marks clipped file lists, search results and web pages even when they fall back to inline text during a searchable session. If the match fell beyond the captured part of a long line, read that file at the reported line number.
+For example, an agent investigating a failed build can add a configuration file to its index and search for the same setting across the file and captured build output. Each file added, search or page request costs one tool call. Adding a file requires an exact path in the agent’s approved scope. Files must be UTF-8 text up to 1 MiB each.
+
+- Both search modes handle HATT file lists, searches, approved web pages, offline shell commands and Docker tests or setup. Small results stay inline, as do replies when the store is full or no call remains for a lookup. The original output limits still apply.
+- Ranked search also indexes small replies and the text returned by HATT file reads. Reads still return inline. Edits, external MCP replies and tools handled directly by the provider CLI stay outside the index.
+- A lookup searches captured text. A shortened line may omit the original match. Open the file at the reported line to check. Indexing a file saves a snapshot, so add it again after edits to search the new version.
 - A failed command stays failed. Native sessions can search captured diagnostics from failed commands. Custom command failures still stop the run. The required project check runs separately on the committed change.
-- Each agent gets a separate in-memory store. HATT discards it on completion or cancellation. A retry or another reviewer cannot open the previous IDs. Excerpts and retrieved lines included in prompts or agent replies can still appear in the run log.
+- Ranked search accepts up to 8 MiB of text per session. Its private SQLite database can use temporary disk space. HATT discards the store on completion or cancellation. A retry or another reviewer cannot retrieve earlier results. Text included in prompts and replies can still appear in the run log.
 
 ### Custom agents
 
@@ -255,7 +261,7 @@ Compare agent outcomes, review session costs and track subscription limits.
 
 **Run log** keeps a separate entry for each call, even when a name returns. Open an entry to see the prompt, reply, task, outcome, elapsed time and reported usage. Rate a result from 1–5 and add a note. **Performance** compares calls within the project by phase, type version, connection version, model and effort. Filter by task and inspect sample sizes. A completed call can still produce a rejected patch.
 
-For runs that used [searchable tool replies](#searchable-tool-replies), the log shows the number of excerpts and successful lookup responses, including searches with no match. Byte counts cover the saved text, previews and lookup responses. They exclude protocol overhead and cannot establish provider token or cost savings.
+The [searchable tool replies](#searchable-tool-replies) log counts excerpts and successful lookup responses, including searches with no match. Ranked searches count toward total lookups. Indexed totals include inline replies and explicitly added files. Skipped items exceeded storage limits. Byte counts exclude protocol overhead and cannot establish provider token or cost savings.
 
 A slice can use up to 11 agent sessions with two repair rounds, or 12 with automatic selection. A session can make multiple model calls as the agent requests tools. A batch can contain 1–12 slices. Planning messages, analyst requests, manual retries and restarts add sessions.
 

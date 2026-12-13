@@ -5,7 +5,7 @@ const labels={environment:'Environment',permissions:'Permissions',context:'Conte
 const rights={read:'Read project files',edit:'Edit code',test:'Run tests',install:'Install dependencies',web:'Read web pages',spawn:'Select agents',mcp:'Use MCP tools'}
 const choices={allow:'Allow',ask:'Ask me',deny:'Deny'}
 const amounts={design:'Instructions & design',code:'Project files',explore:'Tool results',reserve:'Reserved output'}
-const resultModes={inline:'Inline',searchable:'Searchable excerpts'}
+const resultModes={inline:'Inline',searchable:'Searchable excerpts',indexed:'Ranked search'}
 const limits={minutes:'Minutes per agent',calls:'Tool calls',parallel:'Concurrent agents',repairs:'Repair rounds',input:'Input tokens',output:'Output tokens',tokens:'Total tokens',usd:'Cost in USD',featureTokens:'Feature tokens',featureUsd:'Feature cost in USD'}
 const names={planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst'}
 const n=x=>x.toLocaleString('en-US')
@@ -95,7 +95,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       return pair(num('Model window in tokens','window',c.window)+num('Reserve for output','reserve',c.reserve))+
         pair(num('Design and notes','design',c.design)+num('Project files','code',c.code))+
         pair(num('Tool results','explore',c.explore)+select('Large tool replies','resultMode',resultModes,c.resultMode))+
-        '<p>For long file lists, searches and command output, agents can request specific lines during this session. Each lookup uses one tool call.</p>'+
+        '<p>Choose Searchable excerpts to keep long HATT replies in memory. Ranked search finds matches across replies and files the agent chooses within its scope. The temporary index can use disk space and is deleted when the session ends. Each lookup or file added costs one tool call.</p>'+
         pair(num('Warn at %','warn',c.warn)+num('Compact at %','compact',c.compact))+
         '<p>Token counts are estimates. The current request, acceptance criteria and review patch stay intact. Optional content is shortened first.</p>'+
         pair(select('Product vision','vision',modes,c.vision)+select('Architecture','architecture',modes,c.architecture)+
@@ -183,6 +183,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
   function logs(r) {
     if(!r.policy)return ''
     const c=r.context,b=r.policy.budget,results=r.resultStats
+    const ranked=r.policy.context?.resultMode==='indexed'
     return `${r.waiting?'<p>Waiting for a free agent slot.</p>':''}
       <h3>${environments[r.policy.environment]} · ${r.execution==='harness'?'Native session':(r.turns||0)+' '+(r.demo?'scripted':'model')+' '+(r.turns===1?'reply':'replies')} · ${r.operations||0} of ${b.calls} tools</h3>
       ${r.isolation==='mxc'?'<p>Windows MXC · Isolated process</p>':''}
@@ -191,8 +192,8 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       ${c?`<p>Estimated input ${n(c.input)} + ${n(r.policy.context.reserve)} reserved for output · ${c.percent}% of ${n(r.policy.context.window)}${c.compacted?' · Optional context shortened':''}${c.warning?' · Near context limit':''}</p>
         <details><summary>Context sources</summary><p>Required task and instructions · ${n(c.core)}</p>${c.sources.map(s=>item(esc(s.label)+(s.clipped?' (excerpt)':''),n(s.tokens))).join('')}${c.omitted.length?'<p>Omitted · '+esc(c.omitted.join(', '))+'</p>':''}</details>`:''}
       ${r.itemId && r.before?`<p>Prior request usage · ${r.before.tokens==null?'Tokens unknown':n(r.before.tokens)+' tokens'} · ${r.before.usd==null?'Cost unknown':'$'+r.before.usd.toFixed(4)}</p>`:''}
-      ${results?`<p>Searchable tool replies · Excerpted ${n(results.saved)} · Lookups ${n(results.lookups)}<br>
-        Bytes · Stored ${n(results.storedBytes)} · Previews ${n(results.previewBytes)} · Lookup replies ${n(results.lookupBytes)}</p>`:''}
+      ${results?`<p>${ranked?'Ranked search':'Searchable tool replies'} · Excerpted ${n(results.saved)} · Lookups ${n(results.lookups)}${results.ranked==null?'':` (${n(results.ranked)} ranked)`}${results.indexed==null?'':` · Indexed ${n(results.indexed)}`}${results.skipped==null?'':` · Skipped ${n(results.skipped)}`}<br>
+        Bytes · ${ranked?'Excerpt originals':'Stored'} ${n(results.storedBytes)} · Previews ${n(results.previewBytes)} · Lookup replies ${n(results.lookupBytes)}${results.indexedBytes==null?'':` · Indexed ${n(results.indexedBytes)}`}</p>`:''}
       ${r.tools?.length?`<details><summary>Tool and permission log (${r.tools.length})</summary>${r.tools.map(t=>`<p><b>${esc(t.name)} · ${esc(t.decision)}</b> ${esc(t.detail)}</p>`).join('')}</details>`:''}
       <details><summary>Frozen run settings</summary><pre>${esc(JSON.stringify(r.policy,null,2))}</pre></details>`
   }

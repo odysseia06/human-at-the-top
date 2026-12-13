@@ -369,6 +369,7 @@ test('native searchable tool results page literal matches within one scoped sess
   let id
   const saved=await session(async (request,names,input)=>{
     assert.ok(names.includes('inspect_result'))
+    assert.ok(!names.includes('index_file') && !names.includes('search_results'))
     assert.match(input,/inspect_result/)
     const read=await request('read',{path:searchFile,line:1})
     assert.equal(read.content[0].text,lines.join('\n'))
@@ -414,11 +415,99 @@ test('native searchable tool results page literal matches within one scoped sess
   policy.context.resultMode=defaultMode
   const inline=await session(async (request,names)=>{
     assert.ok(!names.includes('inspect_result'))
+    assert.ok(!names.includes('index_file') && !names.includes('search_results'))
     const search=await request('search',searchArgs)
     assert.ok(search.content[0].text.includes(lines[54]))
   })
   assert.equal(inline.operations,1)
   assert.equal(inline.resultStats,undefined)
+})
+
+const indexedFile='results/notes.txt'
+const indexedSmallFile='results/short.txt'
+const indexedBinaryFile='results/binary.dat'
+const indexedQuery='marker1Xvalue'
+const inlineQuery='glasscobalt'
+const indexedText=indexedQuery+' lives here'
+const inlineText=inlineQuery+' is inline'
+
+async function indexedFixture(w) {
+  const lines=await searchFixture(w)
+  writeFileSync(path.join(w.p.path,indexedFile),indexedText)
+  writeFileSync(path.join(w.p.path,indexedSmallFile),inlineText)
+  writeFileSync(path.join(w.p.path,indexedBinaryFile),Buffer.from([0xff,0x00]))
+  await commit(w.p.path,'Add index fixtures',true)
+  return lines
+}
+
+test('native indexed results search scoped files, inline replies and excerpts within one invocation',async t=>{
+  const w=await workspace(t,invoke)
+  const lines=await indexedFixture(w)
+  const policy=profile(w,'reader')
+  policy.exclude=[excludedSearchFile]
+  policy.context.resultMode='indexed'
+
+  async function session(calls,check) {
+    policy.budget.calls=calls
+    await saveProfile(w,'reader',policy)
+    w.desk.harnessProcess=async (dir,tool,args,{input})=>{
+      const url=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+      const {tools}=await rpc(url,'tools/list')
+      for(const name of ['index_file','search_results','inspect_result']) {
+        assert.ok(tools.some(tool=>tool.name===name),name)
+        assert.ok(input.includes(name),name)
+      }
+      const request=(name,fields)=>rpc(url,'tools/call',{name,arguments:fields})
+      const result=async (name,fields)=>{
+        const reply=await request(name,fields)
+        assert.ok(!reply.isError,reply.content[0].text)
+        return reply.content[0].text
+      }
+      await check(request,result)
+      return fakeResult(tool,'Checked indexed results.')
+    }
+    await w.call('dispatch',manual)
+    await settled(w.desk)
+    const [r]=await w.call('spawns')
+    assert.equal(r.status,'completed',r.error)
+    assert.equal(r.operations,calls)
+    return r.resultStats
+  }
+
+  let oldId
+  const stats=await session(12,async (request,result)=>{
+    const indexed=JSON.parse(await result('index_file',{path:indexedFile}))
+    assert.equal(indexed.kind,'indexed')
+    assert.equal(indexed.lines,1)
+    assert.ok(indexed.id)
+    oldId=indexed.id
+    for(const path of [excludedSearchFile,'../daybook.mjs','results/missing.txt',indexedBinaryFile,42])
+      assert.ok((await request('index_file',{path})).isError)
+    assert.equal(await result('read',{path:indexedSmallFile}),inlineText)
+    const excerpt=JSON.parse(await result('search',searchArgs))
+    assert.equal(excerpt.kind,'excerpt')
+    assert.ok((await request('search_results',{query:42})).isError)
+    const found=JSON.parse(await result('search_results',{query:indexedQuery}))
+    assert.ok(found.hits.some(hit=>hit.id===indexed.id && hit.snippet.includes(indexedText)))
+    const hit=found.hits.find(hit=>hit.id===excerpt.id)
+    assert.ok(hit?.snippet.includes(indexedQuery))
+    assert.equal(hit.failed,false)
+    assert.equal(hit.truncated,false)
+    const inline=JSON.parse(await result('search_results',{query:inlineQuery}))
+    assert.ok(inline.hits.some(hit=>hit.snippet.includes(inlineText)))
+    const page=JSON.parse(await result('inspect_result',{id:hit.id,line:hit.line}))
+    assert.equal(page.lines[hit.line-page.line],searchFile+':15 '+lines[14])
+    assert.ok((await request('search_results',{query:indexedQuery})).isError)
+  })
+  assert.equal(stats.indexed,3)
+  assert.equal(stats.ranked,2)
+  assert.equal(stats.lookups,3)
+
+  await session(2,async (request,result)=>{
+    const found=JSON.parse(await result('search_results',{query:indexedQuery}))
+    assert.deepEqual(found.hits,[])
+    assert.ok((await request('inspect_result',{id:oldId})).isError)
+  })
 })
 
 test('searchable web replies preserve UTF-8 across chunks and flag the capture limit',async t=>{
@@ -708,6 +797,7 @@ test('searchable tool results stay compact across custom CLI turns',requiresMxc,
       respond({hatt:[{op:'inspect_result',id:'expired'}]})
     } else {
       assert.match(input,/"op":"inspect_result"/)
+      assert.doesNotMatch(input,/"op":"(?:index_file|search_results)"/)
       respond({hatt:[${JSON.stringify({op:'search',...searchArgs})}]})
     }`)
   await w.call('dispatch',{...manual,connectionId:id})
@@ -721,6 +811,71 @@ test('searchable tool results stay compact across custom CLI turns',requiresMxc,
   assert.equal(r.resultStats.lookups,1)
   const logged=await w.call('spawn',{id:r.id})
   assert.ok(!JSON.stringify(logged).includes(lines[54]))
+})
+
+test('custom CLI ranks indexed results across turns with one call per request',requiresMxc,async t=>{
+  const w=await workspace(t,invoke)
+  const lines=await indexedFixture(w)
+  const policy=profile(w,'reader')
+  policy.exclude=[excludedSearchFile]
+  policy.context.resultMode='indexed'
+  policy.budget.calls=9
+  await saveProfile(w,'reader',policy)
+
+  const initial=[
+    {op:'index_file',path:indexedFile},
+    {op:'index_file',path:excludedSearchFile},
+    {op:'search_results',query:42},
+    {op:'inspect_result',id:'expired'},
+    {op:'read',path:indexedSmallFile},
+    {op:'search',...searchArgs}
+  ]
+  const queries=[{op:'search_results',query:indexedQuery},{op:'search_results',query:inlineQuery}]
+  const id=await scripted(w,`const assert=require('node:assert/strict')
+    const history=input.split('\\n').filter(line=>line.startsWith('{"request":')).map(line=>JSON.parse(line))
+    const result=(op,predicate=()=>true)=>history.find(entry=>entry.request.op===op && predicate(entry.request)).result
+    assert.ok(!input.includes(${JSON.stringify(lines[54])}))
+    assert.ok(!input.includes('excluded fixture'))
+    if(input.includes('Tool results 3')) {
+      assert.match(input,/No tool calls remain/)
+      const page=JSON.parse(result('inspect_result',req=>req.id!=='expired'))
+      const line=${JSON.stringify(searchFile+':15 '+lines[14])}
+      assert.equal(page.lines[0],line)
+      respond('Read the ranked match.')
+    } else if(input.includes('Tool results 2')) {
+      assert.match(input,/Tool calls remaining: 1 of 9/)
+      const indexed=JSON.parse(result('index_file',req=>req.path===${JSON.stringify(indexedFile)}))
+      const excerpt=JSON.parse(result('search'))
+      const ranked=query=>JSON.parse(result('search_results',req=>req.query===query)).hits
+      const hits=ranked(${JSON.stringify(indexedQuery)})
+      assert.ok(hits.some(hit=>hit.id===indexed.id))
+      const hit=hits.find(hit=>hit.id===excerpt.id)
+      assert.ok(hit?.snippet.includes(${JSON.stringify(indexedQuery)}))
+      assert.ok(ranked(${JSON.stringify(inlineQuery)}).some(hit=>hit.snippet.includes(${JSON.stringify(inlineText)})))
+      respond({hatt:[{op:'inspect_result',id:hit.id,line:hit.line}]})
+    } else if(input.includes('Tool results 1')) {
+      assert.match(input,/Tool calls remaining: 3 of 9/)
+      assert.equal(JSON.parse(result('index_file')).kind,'indexed')
+      assert.ok(JSON.parse(result('index_file',req=>req.path===${JSON.stringify(excludedSearchFile)})).error)
+      assert.ok(JSON.parse(result('search_results')).error)
+      assert.match(JSON.parse(result('inspect_result')).error,/No such result/)
+      assert.equal(result('read'),${JSON.stringify(inlineText)})
+      assert.equal(JSON.parse(result('search')).kind,'excerpt')
+      respond({hatt:${JSON.stringify(queries)}})
+    } else {
+      assert.match(input,/"op":"index_file"/)
+      assert.match(input,/"op":"search_results"/)
+      respond({hatt:${JSON.stringify(initial)}})
+    }`)
+  await w.call('dispatch',{...manual,connectionId:id})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,9)
+  assert.equal(r.turns,4)
+  assert.equal(r.resultStats.indexed,3)
+  assert.equal(r.resultStats.ranked,2)
+  assert.equal(r.resultStats.lookups,3)
 })
 
 test('a text-only CLI can inspect, edit and ship to review through the broker without direct checkout access',requiresMxc,async t=>{
