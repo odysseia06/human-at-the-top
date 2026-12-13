@@ -1,8 +1,9 @@
 mod common;
 
 use std::fs;
+use std::process::Command;
 
-use common::{DIRTY_MARKER, HOSTILE_LINE, catch_up_repo, many_files_repo, snapshot};
+use common::{DIRTY_MARKER, Fixture, HOSTILE_LINE, catch_up_repo, many_files_repo, snapshot};
 use hatt::Error;
 use hatt::git_reader::{
     BlobRead, BundleLimits, ChangeKind, DiffBundle, FileChange, FileContent, GitOptions, GitReader,
@@ -423,4 +424,97 @@ fn reading_leaves_the_checkout_untouched() {
     let _ = git.resolve_commit("--output=x");
 
     assert_eq!(before, snapshot(&repo.fx.root));
+}
+
+#[test]
+fn missing_partial_clone_objects_are_not_fetched() {
+    let mut source = Fixture::new();
+    source.write("note.txt", "first line\n");
+    let base = source.commit("Add note", &[]);
+    source.write("note.txt", "changed line\n");
+    let head = source.commit("Edit note", &[]);
+    let blob = source.git(&["rev-parse", "HEAD:note.txt"]);
+    source.git(&["config", "--local", "uploadpack.allowFilter", "true"]);
+
+    let checkout = source.scratch("partial clone");
+    let checkout_arg = checkout.to_str().unwrap();
+    source.git(&[
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.file.allow=always",
+        "clone",
+        "--no-local",
+        "--no-checkout",
+        "--filter=blob:none",
+        source.root.to_str().unwrap(),
+        checkout_arg,
+    ]);
+    let missing = source.git(&[
+        "-C",
+        checkout_arg,
+        "rev-list",
+        "--objects",
+        "--all",
+        "--missing=print",
+    ]);
+    assert!(missing.lines().any(|line| line == format!("?{blob}")));
+    let before = snapshot(&checkout);
+
+    // A private Trace2 file is the fetch sentinel. It records fetch subprocess
+    // starts even if Hatt's transport restrictions would stop one later.
+    let traces = source.scratch("git traces");
+    let config = traces.join("gitconfig");
+    let trace = traces.join("trace.jsonl");
+    source.git(&[
+        "config",
+        "--file",
+        config.to_str().unwrap(),
+        "trace2.eventTarget",
+        trace.to_str().unwrap(),
+    ]);
+    let out = Command::new(env!("CARGO_BIN_EXE_hatt"))
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .arg("--state-dir")
+        .arg(source.scratch("hatt state"))
+        .args([
+            "catch-up",
+            "--repo",
+            checkout_arg,
+            "--base",
+            &base,
+            "--head",
+            &head,
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "catch-up unexpectedly succeeded");
+    assert!(
+        stderr.contains("required Git objects are not available locally"),
+        "{stderr}"
+    );
+
+    let events: Vec<serde_json::Value> = fs::read_to_string(trace)
+        .expect("Git should write trace events")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["event"] == "cmd_name" && event["name"] == "diff")
+    );
+    for event in events {
+        assert!(
+            !(event["event"] == "cmd_name" && event["name"] == "fetch")
+                && !(event["event"] == "child_start"
+                    && event["argv"]
+                        .as_array()
+                        .is_some_and(|args| args.iter().any(|arg| arg == "fetch"))),
+            "unexpected fetch attempt: {event}"
+        );
+    }
+    assert_eq!(before, snapshot(&checkout), "partial clone changed");
 }

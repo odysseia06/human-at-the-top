@@ -1,0 +1,14 @@
+.decisionSummary{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere;text-align:left}
+.decisionSummary p,.providerObservations p{margin:0;color:var(--muted)}
+.decisionSummary .actions{gap:5px;flex-wrap:wrap;margin-top:3px}
+.decisionSummary .small{white-space:normal;text-align:left}
+.decisionSummary code{white-space:normal}
+.ticket>.decisionSummary{padding:2px 11px 8px}
+.ticket .decisionSummary p{font-size:.83rem}
+.decision .decisionSummary{margin-top:6px}
+.globalDecisionRow+.globalDecisionRow{border-top:1px solid var(--line)}
+.globalDecisionRow>.decisionSummary{margin:-9px 23px 16px}
+.globalDecisionRow .globalWork+.decisionSummary{margin-top:0}
+.providerObservations{overflow-wrap:anywhere}
+.providerObservations article{padding:8px 0}
+.diagnosticText{white-space:pre-wrap;overflow-wrap:anywhere}

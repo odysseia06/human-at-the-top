@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security reporting
+    url: https://github.com/odysseia06/human-at-the-top/security/policy
+    about: Read the reporting instructions before sharing details of a possible vulnerability.

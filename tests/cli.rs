@@ -193,3 +193,140 @@ fn bad_input_exits_with_2() {
     // Nothing was written for failed runs.
     assert!(!state.join("briefs").exists());
 }
+
+#[test]
+fn catch_up_and_export_refuse_checkout_outputs_before_creating_state() {
+    let repo = catch_up_repo();
+    let state = repo.fx.scratch("state parent").join("not yet created");
+    let report_dir = repo.fx.scratch("my repo reports");
+    let before = snapshot(&repo.fx.root);
+    let canonical = fs::canonicalize(&repo.fx.root).unwrap();
+    let root = repo.fx.root.to_str().unwrap();
+
+    for dir in [&repo.fx.root, &canonical] {
+        let html = dir.join("brief.html");
+        let json = dir.join("export.json");
+        assert_checked_output_refused(
+            &state,
+            &[
+                "catch-up", "--repo", root, "--base", &repo.a, "--head", &repo.b,
+            ],
+            &html,
+        );
+        assert_checked_output_refused(&state, &["export", "--repo", root], &json);
+    }
+    assert!(!state.exists());
+
+    let html = report_dir.join("brief.html");
+    let json = report_dir.join("export.json");
+    let catch_up = hatt(
+        &state,
+        &[
+            "catch-up",
+            "--repo",
+            root,
+            "--base",
+            &repo.a,
+            "--head",
+            &repo.b,
+            "--out",
+            html.to_str().unwrap(),
+        ],
+    );
+    assert!(catch_up.status.success(), "{}", stderr(&catch_up));
+    assert!(html.is_file());
+
+    let export_args = ["export", "--repo", root, "--out", json.to_str().unwrap()];
+    let export = hatt(&state, &export_args);
+    assert!(export.status.success(), "{}", stderr(&export));
+    let original = fs::read(&json).unwrap();
+    let again = hatt(&state, &export_args);
+    assert_eq!(again.status.code(), Some(2), "{}", stderr(&again));
+    assert!(stderr(&again).contains("refusing to overwrite"));
+    assert_eq!(fs::read(&json).unwrap(), original);
+    assert_eq!(before, snapshot(&repo.fx.root));
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn state_and_outputs_refuse_redirected_paths_into_checkout() {
+    let repo = catch_up_repo();
+    let state = repo.fx.scratch("external state").join("not yet created");
+    let alias = repo.fx.scratch("alias parent").join("repo alias");
+    if !redirected_directory(&repo.fx.root, &alias) {
+        return;
+    }
+
+    let before = snapshot(&repo.fx.root);
+    let root = repo.fx.root.to_str().unwrap();
+    let catch_up = [
+        "catch-up", "--repo", root, "--base", &repo.a, "--head", &repo.b,
+    ];
+    let out = hatt(&alias.join("missing state"), &catch_up);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("inside the checkout"),
+        "{}",
+        stderr(&out)
+    );
+    assert_checked_output_refused(&state, &catch_up, &alias.join("brief.html"));
+    assert_checked_output_refused(
+        &state,
+        &["export", "--repo", root],
+        &alias.join("export.json"),
+    );
+    assert!(!state.exists());
+
+    let existing = repo.fx.scratch("existing state");
+    assert!(redirected_directory(
+        &repo.fx.root,
+        &existing.join("briefs")
+    ));
+    let out = hatt(&existing, &catch_up);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("inside the checkout"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(fs::read_dir(existing).unwrap().count(), 1);
+    assert_eq!(before, snapshot(&repo.fx.root));
+}
+
+#[cfg(any(unix, windows))]
+fn redirected_directory(target: &Path, alias: &Path) -> bool {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, alias).unwrap();
+    #[cfg(windows)]
+    {
+        let junction = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "New-Item -ItemType Junction -Path $Env:HATT_TEST_LINK -Target $Env:HATT_TEST_TARGET -ErrorAction Stop",
+            ])
+            .env("HATT_TEST_LINK", alias)
+            .env("HATT_TEST_TARGET", target)
+            .output()
+            .expect("run PowerShell");
+        if !junction.status.success() {
+            eprintln!("skipping junction test: {}", stderr(&junction));
+            return false;
+        }
+    }
+    true
+}
+
+fn assert_checked_output_refused(state: &Path, args: &[&str], path: &Path) {
+    let mut args = args.to_vec();
+    args.extend(["--out", path.to_str().unwrap()]);
+    let out = hatt(state, &args);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("inside the checkout"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!path.exists());
+}

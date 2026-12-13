@@ -1,0 +1,130 @@
+.owner-annotations {
+  --annotation-gutter: 3.25rem;
+  --annotation-selected: #e4eeff;
+  --annotation-note: #855229;
+  min-width: 0;
+}
+
+.annotation-tools {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfbf8;
+}
+
+.annotation-tools:empty, .annotation-tools:not(:has(.annotation-tools__copy > *)):not(:has(button)) { display: none }
+.annotation-tools__copy, .annotation-hint { color: var(--muted); font-size: .86rem; overflow-wrap: anywhere }
+.annotation-tools__copy > * { display: block }
+.annotation-tools__actions, .owner-note__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.annotation-range { padding: 1px 0 7px; font-size: .82rem }
+
+.annotation-diff {
+  max-height: 65vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font: .83rem/1.65 var(--mono);
+  tab-size: 4;
+}
+
+.annotation-diff__inner { min-width: 100%; width: max-content }
+.annotation-diff__row {
+  display: grid;
+  grid-template-columns: repeat(2, var(--annotation-gutter)) minmax(0, 1fr);
+  min-height: 26px;
+}
+.annotation-diff__row code { padding: 2px 8px 0; white-space: pre; font: inherit }
+.annotation-diff__row.plus { color: #176446; background: #eaf8ef }
+.annotation-diff__row.minus { color: #a2312a; background: #fff0ef }
+.annotation-diff__row.hunk, .annotation-diff__row.file { color: #405777; background: #ecf1f7 }
+.annotation-diff__row.file { margin-top: 5px; font-weight: 600 }
+.annotation-gutter-spacer { border-right: 1px solid #dce2e7 }
+
+button.annotation-gutter {
+  position: relative;
+  display: block;
+  height: 100%;
+  min-height: 26px;
+  text-align: right;
+  padding: 0 10px 0 2px;
+  border: 0;
+  border-right: 1px solid #dce2e7;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: .76rem/1.3 var(--mono);
+}
+
+button.annotation-gutter:hover, button.annotation-gutter[aria-pressed=true] { background: var(--annotation-selected); color: #1c4389 }
+button.annotation-gutter[aria-pressed=true] { box-shadow: inset 2px 0 #4a71b4 }
+button.annotation-gutter:focus-visible { outline-offset: -3px }
+button.annotation-gutter.has-note { color: var(--annotation-note); font-weight: 700 }
+button.annotation-gutter.has-note::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #b1703b;
+}
+
+.annotation-plan-lines { margin: 0 0 8px }
+.annotation-plan-line { display: grid; grid-template-columns: var(--annotation-gutter) minmax(0, 1fr); min-height: 26px }
+.annotation-plan-line > span { padding: 2px 8px; white-space: pre-wrap; overflow-wrap: anywhere }
+.annotation-plan-line:has(button[aria-pressed=true]) > span { background: #f4f8ff }
+.annotation-slice { padding-block: 11px }
+.annotation-slice > b { display: block; margin-bottom: 5px; color: var(--muted); font-size: .85rem }
+.annotation-slice > b + .annotation-plan-lines { font-weight: 600 }
+
+.annotation-versions, .annotation-version-row, .owner-note__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.annotation-versions, .annotation-version-row { color: var(--muted); font-size: .87rem; padding: 4px 0 }
+.annotation-version-row { margin: 0 0 0 12px }
+.annotation-history { padding: 8px 0; font-size: .87rem }
+.annotation-history > div { margin: 5px 0 5px 14px }
+.annotation-history pre { max-height: 8rem }
+.annotation-comparisons { margin: 12px 0 20px; padding: 10px 12px 0; background: #f7f8fb; border: 1px solid var(--line); border-radius: 8px }
+.annotation-comparisons h3 { font-size: .95rem }
+.annotation-comparison { padding-block: 10px }
+.annotation-comparison h4 { font-size: .92rem; margin: 0 0 5px }
+.annotation-comparison > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+.annotation-comparison b { font-size: .83rem; color: var(--muted) }
+.annotation-comparison pre, .owner-note pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem }
+.annotation-comparison pre { max-height: 20rem }
+
+.owner-note { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; padding: 12px; scroll-margin: 70px }
+.owner-note__header strong { font: .83rem/1.4 var(--mono); overflow-wrap: anywhere }
+.owner-note__state { display: inline-block; font-size: .77rem; color: var(--muted); padding: 1px 6px; background: #f0f3f0; border-radius: 4px }
+.owner-note__state.is-stale { background: #fff0dd; color: #7b4b1c }
+.owner-note__excerpt { margin: 7px 0; max-height: 10rem }
+.owner-note > .prose { margin: 7px 0 }
+.owner-note__actions { margin-top: 8px }
+.annotation-handoff { min-width: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px }
+.annotation-handoff legend { padding: 0 4px; font-size: .9rem; font-weight: 600 }
+.annotation-handoff label { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; gap: 8px; font-size: .86rem; padding: 5px 0 }
+.annotation-handoff label input { min-height: unset; margin: 4px 0 0 }
+.annotation-handoff label span span { display: block; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere }
+.annotation-handoff label strong { overflow-wrap: anywhere }
+
+@media (max-width: 670px) {
+  .owner-annotations { --annotation-gutter: 2.5rem }
+  .annotation-comparison > div { grid-template-columns: 1fr; gap: 5px }
+  .annotation-diff { max-height: 56vh }
+}

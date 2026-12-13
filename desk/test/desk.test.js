@@ -1,0 +1,1298 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import os from 'node:os'
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Desk } from '../desk.js'
+import { invocation, decode, verdict, invoke, toolBatch } from '../agents.js'
+import { usage, SpawnLog } from '../log.js'
+import { face } from '../../web/art.js'
+import { turkishNames } from '../../web/names.js'
+import { commit, git, revision } from '../process.js'
+import { uniqueFindings } from '../workflow.js'
+import { serverFor } from '../server.js'
+import { inspectTests } from '../workspace.js'
+import { stagesFor } from '../../web/workspace.js'
+import { reviewEvent, trialRow, verdict as trialVerdict } from '../../web/evidence.js'
+import { setupSample } from '../sample.js'
+import { defaultsFor,policyFor,permitted } from '../policy.js'
+import { applyEdit } from '../sandbox.js'
+import { handoffCheck } from '../runner.js'
+import { codexWindows,claudeWindows,snapshot as quotaSnapshot,Subscriptions } from '../subscriptions.js'
+import { classify,parseFinding } from '../convergence.js'
+import { hints,learning,vaultProjects } from '../insights.js'
+import { DatabaseSync } from 'node:sqlite'
+import { freeze } from '../roster.js'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import {createServer} from 'node:http'
+import {once} from 'node:events'
+import {codexHome,accountEnvironment,hasLogin,isolated,sandboxArgs} from '../isolation.js'
+
+function profile(w,id) {
+  return structuredClone(w.desk.view(w.p.id).policies[id])
+}
+async function saveProfile(w,typeId,policy) {
+  await w.call('policy',{version:w.desk.state.library.version,typeId,policy})
+}
+const manual={title:'Inspect',task:'Check daybook',typeId:'reader',connectionId:'read'}
+async function until(fn,attempts=150) {
+  for(let i=0;i<attempts;i++) {
+    const value=fn()
+    if(value)return value
+    await delay(50)
+  }
+  assert.fail('condition not reached')
+}
+test('profile validation, role limits, traversal and path restrictions',async t=>{
+  const p=defaultsFor('reader')
+  p.paths=['lib']
+  p.exclude=['lib/private']
+  for(const f of ['lib/private/x','libevil/a','lib/../x','lib/a:x','lib/.env','lib/.GiT/x','lib/a.pem','lib/CON','C:\\other'])assert.ok(!permitted(p,f),f)
+  assert.ok(permitted(p,'lib/a'))
+  assert.throws(()=>policyFor('reader',{...p,access:{...p.access,edit:'allow'}}))
+  assert.throws(()=>policyFor('reader',{...p,context:{...p.context,window:1024}}))
+  assert.throws(()=>policyFor('reader',{...p,urls:['https://example.test/?secret=1']}))
+  assert.throws(()=>applyEdit(temp(t),p,new Set(),{path:'../file',op:'create',text:'a'}))
+  const managed=invocation({tool:'codex',effort:'low'},true,{shell:true})
+  assert.ok(managed.includes('shell_tool') && managed.includes('--ignore-user-config'))
+  assert.ok(invocation({tool:'claude',effort:'low'},true,{usd:1}).includes('--max-budget-usd'))
+  assert.throws(()=>decode('codex',JSON.stringify({type:'item.completed',item:{type:'command_execution'}})),/Incomplete/)
+})
+
+test('a patch validates every replacement before one scoped file write',t=>{
+  const dir=temp(t), policy=defaultsFor('worker'), file='one.txt', files=new Set([file])
+  const patch=edits=>applyEdit(dir,policy,files,{op:'patch',path:file,edits})
+  const content=()=>readFileSync(path.join(dir,file),'utf8')
+  const original='one\r\ntwo\r\nthree\r\n'
+  writeFileSync(path.join(dir,file),original)
+  const first={find:'one\ntwo',text:'one\nchanged'}
+  for(const edits of [[],[first,null],[first,{find:'missing',text:'x'}],[first,{find:'e',text:'x'}],
+    [first,{find:'three',text:'\0'}],Array(17).fill(first),[first,{find:'three',text:'a'.repeat(60000)}]]) {
+    assert.throws(()=>patch(edits))
+    assert.equal(content(),original)
+  }
+  policy.exclude=[file]
+  assert.throws(()=>patch([first]),/outside/)
+  policy.exclude=[]
+  patch([first,{find:'changed\nthree',text:'two\n$&'}])
+  assert.equal(content(),'one\r\ntwo\r\n$&\r\n')
+})
+
+test('only a final duplicate of the required offline check can be deferred',()=>{
+  const check=['node','--test','example.test.js'], config={check}
+  const policy={...defaultsFor('worker'),environment:'docker',tests:[check,['node','--test']]}
+  const edit={op:'replace'}, test={op:'test',index:0}, ops=[edit,test]
+  const can=(batch,remaining=1,opts={})=>handoffCheck(batch,remaining,{phase:'work',policy,config,setup:[],...opts})
+  assert.equal(can(ops),true)
+  assert.equal(can([edit,edit,test],2),true)
+  for(const batch of [[test,edit],[{op:'read'},test],[edit,edit,test],[edit,{...test,index:1}],
+    [edit,{...test,index:20}],[edit,{...test,index:'0'}],[edit,{op:'install',index:0}]])assert.equal(can(batch),false)
+  for(const opts of [{phase:'review'},{config:{check:[]}},{setup:[['prepare']]},
+    {policy:{...policy,environment:'clone'}},{policy:{...policy,access:{test:'deny'}}}])assert.equal(can(ops,1,opts),false)
+  assert.equal(can([test],0),false)
+  assert.equal(can(ops,2),false)
+})
+
+test('approval is scoped, one time, cancellable, and does not silently grant read',async t=>{
+  let count=0
+  const w=await workspace(t,async()=>{count++;return {text:'Report'}})
+  const policy=profile(w,'reader')
+  policy.access.read='ask'
+  await saveProfile(w,'reader',policy)
+  for(const choice of ['deny','allow','cancel']) {
+    await w.call('dispatch',manual)
+    const req=await until(()=>w.desk.view(w.p.id).pending[0])
+    if(choice==='cancel')await w.call('stopTask',{id:req.spawn})
+    else await w.call('permission',{ticket:req.id,allow:choice==='allow'})
+    await settled(w.desk)
+    await assert.rejects(w.call('permission',{ticket:req.id,allow:true}),/expired/)
+    assert.equal(w.desk.pending.size,0)
+  }
+  assert.equal(count,1)
+  assert.deepEqual((await w.call('spawns')).map(r=>r.status),['cancelled','completed','failed'])
+})
+
+test('feature tokens include previous agents, and crossing a limit stops before another call or merge',async t=>{
+  let count=0
+  const w=await workspace(t,async args=>{
+    count++
+    return {...(args.phase==='work'?worker(args):answer(ok)),usage:{input_tokens:3500,output_tokens:700}}
+  })
+  const policy=profile(w,'planner')
+  policy.budget.featureTokens=4000
+  await saveProfile(w,'planner',policy)
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(count,1)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/Feature token/)
+  await w.call('retry')
+  await settled(w.desk)
+  assert.equal(count,1)
+  assert.equal((await w.call('spawns'))[0].sent,false)
+})
+
+test('cross-type components are frozen, context is clipped, parallelism is bounded and missing metering blocks capped use',async t=>{
+  let running=0,peak=0
+  const w=await workspace(t,async()=>{
+    peak=Math.max(peak,++running)
+    await delay(220)
+    running--
+    return {text:'Report'}
+  })
+  const other=profile(w,'specialist-7')
+  other.context.code=2
+  other.budget.parallel=1
+  other.budget.tokens=10000
+  await saveProfile(w,'specialist-7',other)
+  const task={...manual,overrides:{budget:'specialist-7',context:'specialist-7'}}
+  await w.call('dispatch',task)
+  await w.call('dispatch',task)
+  other.budget.parallel=3
+  await saveProfile(w,'specialist-7',other)
+  await settled(w.desk)
+  assert.equal(peak,1)
+  for(const r of await w.call('spawns')) {
+    assert.equal(r.policy.budget.parallel,1)
+    assert.ok(r.context.compacted)
+    assert.match(r.error,/not reported/)
+  }
+})
+
+function fakeResult(tool,text,events=[],turns=2) {
+  const usage={input_tokens:120,output_tokens:27}
+  const result=tool==='claude'?[{type:'result',subtype:'success',result:text,num_turns:turns,usage,total_cost_usd:0.01}]:
+    [{type:'item.completed',item:{type:'agent_message',text}},{type:'turn.completed',usage}]
+  return [...events,...result].map(e=>JSON.stringify(e)).join('\n')+'\n'
+}
+const cliUrl=args=>JSON.parse(args[args.indexOf('--mcp-config')+1]).mcpServers.hatt?.url
+async function rpc(url,method,params) {
+  const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})
+  assert.equal(response.status,200)
+  return (await response.json()).result
+}
+test('profiles cannot disable the outer sandbox or grant a shell access to a provider',()=>{
+  const args=kind=>sandboxArgs({kind,binary:path.resolve('bin',kind),scratch:'scratch',login:'claude-login',account:'hatt-login'}).join(' ')
+  for(const kind of ['command','custom','codex','claude']) {
+    assert.match(args(kind),/windows.sandbox="mxc"/)
+    assert.match(args(kind),/":minimal"="read",":workspace_roots"="read"/)
+  }
+  assert.match(args('codex'),/"hatt-login"="write"/)
+  assert.match(args('codex'),/"chatgpt.com"="allow"/)
+  assert.doesNotMatch(args('codex'),/anthropic|claude-login/)
+  assert.match(args('claude'),/"claude-login"="read"/)
+  assert.match(args('claude'),/"api.anthropic.com"="allow"/)
+  assert.doesNotMatch(args('claude'),/chatgpt|hatt-login/)
+  for(const kind of ['command','custom']) {
+    assert.match(args(kind),/network.enabled=false/)
+    assert.doesNotMatch(args(kind),/network_proxy|login|domains/)
+  }
+})
+
+test('missing HATT login blocks approval and usage without importing credentials or spending another provider call',async t=>{
+  const w=await workspace(t,invoke)
+  const home=w.desk.home
+  assert.equal((await w.call('view')).isolation.codex,false)
+  await w.edit()
+  await assert.rejects(w.approve(),/Agents → Connections/)
+  assert.equal(w.item.status,'plan')
+  assert.deepEqual(await w.call('spawns'),[])
+  w.desk.usage.record('codex',[{used:57,minutes:300}],'Codex account')
+  const usage=await w.call('usage')
+  assert.equal(usage.codex.current,null)
+  assert.match(usage.codex.error,/Agents → Connections/)
+  assert.equal(existsSync(codexHome(home)),false)
+  const env=accountEnvironment(home)
+  assert.equal(env.CODEX_HOME,path.join(home,'codex-account'))
+  assert.deepEqual(Object.keys(env).filter(k=>/TOKEN|API_KEY|AUTH|SECRET/i.test(k)),[])
+  assert.equal(hasLogin(home),false)
+  writeFileSync(path.join(env.CODEX_HOME,'auth.json'),'fixture')
+  assert.equal((await w.call('view')).isolation.codex,true)
+})
+
+test('Windows sandbox restricts reads, writes, environment and loopback in offline commands',async t=>{
+  const w=await workspace(t,invoke)
+  assert.deepEqual(await w.call('sandboxProbe'),{checked:true})
+  const home=w.desk.home,dir=path.join(home,'work')
+  mkdirSync(dir)
+  const login=path.join(accountEnvironment(home).CODEX_HOME,'auth.json')
+  writeFileSync(login,'fixture')
+  const server=createServer((req,res)=>res.end('local'))
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.cleanups.push(()=>server.close())
+  const source=`const fs=require('node:fs')
+    if(process.env.HATT_TEST_SECRET)process.exit(1)
+    try{fs.readFileSync('../codex-account/auth.json');process.exit(2)}catch{}
+    try{fs.writeFileSync('../outside.txt','change');process.exit(3)}catch{}
+    fs.writeFileSync('worker.txt','ok')
+    fetch('http://127.0.0.1:${server.address().port}',{signal:AbortSignal.timeout(2500)})
+      .then(()=>process.exit(4),()=>console.log('offline'))`
+  process.env.HATT_TEST_SECRET='fixture'
+  try {
+    const result=await isolated(dir,process.execPath,['-e',source],{seconds:15},{write:true})
+    assert.equal(result.trim(),'offline')
+    assert.equal(readFileSync(path.join(dir,'worker.txt'),'utf8'),'ok')
+    assert.equal(existsSync(path.join(home,'outside.txt')),false)
+  }finally{delete process.env.HATT_TEST_SECRET}
+})
+
+test('native sessions run once per agent with isolated files, real tool streams and independent review',async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'planner')
+  policy.codexShell='sandbox'
+  await saveProfile(w,'planner',policy)
+  const dirList=[]
+  let url
+  w.desk.harnessProcess=async (dir,tool,args,opts)=>{
+    dirList.push(dir)
+    assert.ok(existsSync(path.join(dir,'daybook.mjs')))
+    assert.ok(!existsSync(path.join(dir,'.git')))
+    assert.ok(!opts.input.includes('{"hatt"'))
+    assert.match(opts.input,/Use the harness tools/)
+    const work=dirList.length===1
+    const events=[]
+    if(tool==='claude') {
+      assert.ok(args.includes('--restricted') && args.includes('stream-json'))
+      assert.equal(args.includes('Read,Glob,Grep,Write,Edit'),work)
+      if(work) {
+        url=cliUrl(args)
+        const listed=await rpc(url,'tools/list')
+        assert.deepEqual(listed.tools.map(t=>t.name),['remove'])
+        const bad=await rpc(url,'tools/call',{name:'install',arguments:{index:0}})
+        assert.ok(bad.isError)
+        appendFileSync(path.join(dir,'daybook.mjs'),'// from CLI\n')
+        events.push({type:'assistant',message:{content:[{id:'a',type:'tool_use',name:'Edit',input:{file_path:'daybook.mjs'}}]}})
+      } else assert.equal(cliUrl(args),undefined)
+    } else {
+      assert.ok(args.includes('shell_tool') && args.includes('read-only'))
+      const endpoint=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+      assert.ok((await rpc(endpoint,'tools/list')).tools.some(t=>t.name==='command'))
+      const read=await rpc(endpoint,'tools/call',{name:'command',arguments:{command:'Get-Content -LiteralPath daybook.mjs'}})
+      assert.match(read.content[0].text,/from CLI/)
+      for(const type of ['item.started','item.completed'])events.push({type,item:{id:'one',type:'mcp_tool_call',server:'hatt',tool:'command'}})
+    }
+    if(!work)assert.match(readFileSync(path.join(dir,'daybook.mjs'),'utf8'),/from CLI/)
+    const output=fakeResult(tool,work?'Implementation complete.':JSON.stringify(ok),events)
+    output.trim().split('\n').forEach(opts.onEvent)
+    return output
+  }
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.equal(dirList.length,3)
+  assert.equal(new Set(dirList).size,3)
+  assert.ok(dirList.every(d=>!existsSync(d)))
+  await assert.rejects(fetch(url))
+  const rows=(await w.call('spawns')).reverse()
+  assert.deepEqual(rows.map(s=>s.execution),['harness','harness','harness'])
+  assert.ok(rows.every(r=>r.isolation==='mxc'))
+  assert.deepEqual(rows.map(s=>s.shell),[false,true,false])
+  assert.deepEqual(rows.map(s=>s.operations),[1,1,0])
+  assert.equal(rows[0].turns,2)
+  assert.equal(rows[0].tokens,147)
+  assert.equal(w.item.run.reviews.length,2)
+  assert.doesNotMatch(readFileSync(path.join(w.p.path,'daybook.mjs'),'utf8'),/from CLI/)
+})
+
+test('scoped Codex tools recover from an invalid read and accept line zero inside one CLI process',async t=>{
+  const w=await workspace(t,invoke)
+  let calls=0
+  w.desk.harnessProcess=async (dir,tool,args)=>{
+    calls++
+    assert.equal(tool,'codex')
+    assert.ok(args.includes('shell_tool'))
+    const url=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+    assert.ok(!(await rpc(url,'tools/list')).tools.some(t=>t.name==='command'))
+    assert.equal((await fetch(url,{headers:{Origin:'https://example.test'}})).status,404)
+    const request=(name,fields)=>rpc(url,'tools/call',{name,arguments:fields})
+    assert.ok((await request('read',{path:'../test.txt'})).isError)
+    const read=await request('read',{path:'daybook.mjs',line:0})
+    assert.equal(read.content[0].text,readFileSync(path.join(dir,'daybook.mjs'),'utf8'))
+    assert.ok((await request('remove',{path:'daybook.mjs'})).isError)
+    return fakeResult(tool,'Read the fixture.')
+  }
+  await w.call('dispatch',manual);await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(calls,1)
+  assert.equal(r.operations,2)
+})
+
+test('native harness failures, scope violations and over-budget edits never reach the clone',async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'worker')
+  policy.exclude=['private']
+  policy.budget.calls=1
+  policy.budget.tokens=20000
+  await saveProfile(w,'worker',policy)
+  for(const failure of ['scope','limit','usage','exit']) {
+    w.desk.harnessProcess=async (dir,tool,args,{onEvent})=>{
+      writeFileSync(path.join(dir,'result.txt'),'temporary')
+      if(failure==='scope')writeFileSync(path.join(dir,'private'),'outside')
+      if(failure==='exit')throw Error('CLI stopped')
+      if(failure==='limit')for(const id of [1,2])onEvent(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',id,name:'Read'}]}}))
+      const result=fakeResult(tool,'Done')
+      return failure==='usage'?result.replace('"input_tokens":120','"input_tokens":50000'):result
+    }
+    if(!w.item.run){await w.edit();await w.approve()}else await w.call('retry')
+    await settled(w.desk)
+    assert.equal(w.item.status,'blocked')
+    assert.match(w.item.error,({scope:/outside the native scope/,limit:/tool limit/,usage:/token limit/,exit:/CLI stopped/})[failure])
+    assert.equal(await git(w.item.run.dir,['status','--porcelain']),'')
+    assert.equal(w.item.run.checks.length,0)
+  }
+})
+
+test('native edits need approval before import and a read-only mutation invalidates the session',async t=>{
+  const w=await workspace(t,invoke)
+  const worker=profile(w,'worker')
+  worker.access.edit='ask'
+  await saveProfile(w,'worker',worker)
+  w.desk.harnessProcess=async(dir,tool)=>{
+    writeFileSync(path.join(dir,'one.txt'),'proposal')
+    writeFileSync(path.join(dir,'two.txt'),'another')
+    return fakeResult(tool,'Proposed')
+  }
+  await w.edit();await w.approve()
+  const first=await until(()=>w.desk.view(w.p.id).pending[0])
+  assert.equal(first.key,'edit')
+  await w.call('permission',{ticket:first.id,allow:true})
+  const next=await until(()=>w.desk.view(w.p.id).pending[0])
+  await w.call('permission',{ticket:next.id,allow:false})
+  await settled(w.desk)
+  assert.match(w.item.error,/declined/)
+  assert.equal(await git(w.item.run.dir,['status','--porcelain']),'')
+  await w.call('dispatch',manual);await settled(w.desk)
+  assert.match((await w.call('spawns'))[0].error,/read-only harness/)
+  assert.ok(!existsSync(path.join(w.p.path,'one.txt')))
+})
+
+test('cancelling a native worker closes its tools and drops all temporary files',async t=>{
+  const w=await workspace(t,invoke)
+  let gateway,endpoint
+  w.desk.harnessProcess=async(dir,tool,args,opts)=>{
+    gateway=dir
+    endpoint=cliUrl(args)
+    writeFileSync(path.join(dir,'partial.txt'),'incomplete')
+    await delay(30000,undefined,{signal:opts.signal})
+    return fakeResult(tool,'Done')
+  }
+  await w.edit();await w.approve()
+  await until(()=>endpoint)
+  await w.call('cancel');await settled(w.desk)
+  assert.equal(w.item.status,'cancelled')
+  assert.equal(existsSync(gateway),false)
+  await assert.rejects(fetch(endpoint))
+  assert.equal(await git(w.item.run.dir,['status','--porcelain']),'')
+})
+
+test('a native Claude session previews a staged change in Docker before mandatory verification',{skip:!process.env.HATT_DOCKER_TEST},async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'worker')
+  policy.environment='docker'
+  policy.codexShell='sandbox'
+  const check=['node','-e',"console.log(require('node:fs').readFileSync('new.txt','utf8'))"]
+  policy.tests=[check]
+  await saveProfile(w,'worker',policy)
+  await w.call('settings',{config:{...w.p.config,check}})
+  w.desk.harnessProcess=async(dir,tool,args)=>{
+    if(!args.includes('Read,Glob,Grep,Write,Edit'))return fakeResult(tool,JSON.stringify(ok))
+    const url=cliUrl(args)
+    writeFileSync(path.join(dir,'new.txt'),'native preview')
+    const preview=await rpc(url,'tools/call',{name:'test',arguments:{index:0}})
+    assert.match(preview.content[0].text,/native preview/)
+    return fakeResult(tool,'Done')
+  }
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.equal(w.item.run.checks[0].environment,'docker')
+  assert.match(w.item.run.checks[0].output,/native preview/)
+  assert.equal(w.item.run.checks[0].head,w.item.run.head)
+})
+
+async function scripted(w,source) {
+  const program=path.join(w.desk.home,'model.cjs')
+  writeFileSync(program,`const input=require('node:fs').readFileSync(0,'utf8')
+  const respond=text=>console.log(JSON.stringify({text:typeof text==='string'?text:JSON.stringify(text),usage:{input_tokens:150,output_tokens:20}}))
+  if(require('node:fs').existsSync('daybook.mjs'))throw Error('gateway has access to checkout')
+  ${source}`)
+  return w.call('library',{key:'connections',version:w.desk.state.library.version,record:{
+    name:'Test model',tool:'custom',program:process.execPath,args:[program],format:'json',model:'test',effort:'medium',inputRate:2,outputRate:10}})
+}
+test('a text-only CLI can inspect, edit and ship to review through the broker without direct checkout access',async t=>{
+  const w=await workspace(t,invoke)
+  const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
+    else if(input.includes('Tool results 2'))respond('Changed file')
+    else if(input.includes('Tool results 1'))respond({hatt:[{op:'replace',path:'daybook.mjs',find:'const pad',text:'// comment\\nconst pad'}]})
+    else respond({hatt:[{op:'read',path:'daybook.mjs'}]})`)
+  const config=structuredClone(w.p.config)
+  for(const role of ['worker','planner','reviewer']) config[role].connectionId=id
+  await w.call('settings',{config})
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  const run=(await w.call('spawns')).find(r=>r.phase==='work')
+  assert.equal(run.tokens,510)
+  assert.equal(run.turns,3)
+  assert.equal(run.operations,2)
+  assert.ok(run.estimatedCost && run.cost>0)
+  assert.match(await w.call('diff'),/comment/)
+  assert.equal(await revision(w.p.path),w.item.run.base)
+})
+const placeholder='\n<invoke name="hatt_placeholder">\n</invoke>\n'
+test('only a complete tool request can follow an empty harness placeholder',()=>{
+  const ops=[{op:'test',index:0}]
+  const raw=JSON.stringify({hatt:ops,tests:[['unapproved-command']]})
+  assert.deepEqual(toolBatch(placeholder+raw),ops)
+  assert.deepEqual(toolBatch(raw),ops)
+  assert.deepEqual(toolBatch('\x60\x60\x60json\n'+raw+'\n\x60\x60\x60'),ops)
+  assert.equal(toolBatch('Finished the change.'),null)
+  assert.equal(toolBatch(JSON.stringify(ok)),null)
+  for(const invalid of [
+    placeholder,placeholder+'{}',placeholder+raw+' trailing text',placeholder+raw+raw,
+    'Example: '+raw,'<invoke name="other"></invoke>'+raw,
+    '<invoke name="hatt_placeholder">content</invoke>'+raw,
+    '{"hatt":[','{"hatt":null}','{"hatt":[]}','{"hatt":[{"op":"list"},{}]}'
+  ]) assert.throws(()=>toolBatch(invalid),/tool request/)
+})
+test('a wrapped edit goes through normal permissions and the configured check',async t=>{
+  const w=await workspace(t,invoke)
+  const wrapped=placeholder+JSON.stringify({hatt:[{op:'create',path:'new.txt',text:'OK'}],tests:[['not-configured']]})
+  const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
+    else if(input.includes('Tool results 1'))respond('Created new.txt')
+    else respond(${JSON.stringify(wrapped)})`)
+  const config=structuredClone(w.p.config)
+  for(const role of ['worker','planner','reviewer']) config[role].connectionId=id
+  config.check=[process.execPath,'-e',"require('node:assert').equal(require('node:fs').readFileSync('new.txt','utf8'),'OK')"]
+  await w.call('settings',{config})
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.equal(w.item.run.checks[0].status,'passed')
+  assert.equal(w.item.run.reviews.length,2)
+  assert.equal(existsSync(path.join(w.p.path,'new.txt')),false)
+  await w.call('dispatch',{...manual,connectionId:id})
+  await settled(w.desk)
+  assert.match((await w.call('spawns'))[0].error,/Read-only task/)
+  assert.equal(existsSync(path.join(w.p.path,'new.txt')),false)
+})
+test('the worker can shorten an oversized batch once without applying partial edits',async t=>{
+  const w=await workspace(t,invoke)
+  const reads=Array(13).fill({op:'list'})
+  const create={op:'create',path:'result.txt',text:'only once'}
+  const tooMany=placeholder+JSON.stringify({hatt:[create,...reads.slice(1)]})
+  const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
+    else if(input.includes('Tool calls remaining: 24 of 24'))respond({hatt:${JSON.stringify(reads)}})
+    else if(input.includes('Requested 13 operations with 11 of 24 remaining'))respond({hatt:[${JSON.stringify(create)}]})
+    else if(input.includes('Tool calls remaining: 11 of 24'))respond(${JSON.stringify(tooMany)})
+    else if(input.includes('Tool calls remaining: 10 of 24'))respond('Done')
+    else throw Error('Unexpected budget or feedback')`)
+  const config=structuredClone(w.p.config)
+  for(const role of ['worker','planner','reviewer'])config[role].connectionId=id
+  await w.call('settings',{config})
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  const worker=(await w.call('spawns')).find(s=>s.phase==='work')
+  assert.equal(worker.operations,14)
+  assert.equal(worker.turns,4)
+  assert.equal(worker.tokens,680)
+  assert.equal(worker.tools.filter(t=>t.decision==='rejected').length,1)
+  assert.equal(readFileSync(path.join(w.item.run.dir,'result.txt'),'utf8'),'only once')
+})
+test('oversized batches stop after one correction, or immediately with no budget',async t=>{
+  const w=await workspace(t,invoke)
+  const id=await scripted(w,"respond({hatt:[{op:'list'},{op:'list'}]})")
+  for(const calls of [1,0]) {
+    const policy=profile(w,'reader')
+    policy.budget.calls=calls
+    await saveProfile(w,'reader',policy)
+    await w.call('dispatch',{...manual,connectionId:id})
+    await settled(w.desk)
+    const run=(await w.call('spawns'))[0]
+    assert.match(run.error,/Tool call limit exceeded. Requested 2 operations/)
+    assert.equal(run.operations,0)
+    assert.equal(run.turns,calls+1)
+  }
+})
+test('tool budgets and read-only scope fail closed against malformed model requests',async t=>{
+  const w=await workspace(t,invoke)
+  const id=await scripted(w,`respond({hatt:[{op:'read',path:'daybook.mjs'}]})`)
+  const policy=profile(w,'reader')
+  policy.budget.calls=1
+  await saveProfile(w,'reader',policy)
+  await w.call('dispatch',{...manual,connectionId:id})
+  await settled(w.desk)
+  assert.match((await w.call('spawns'))[0].error,/Tool call limit/)
+  policy.paths=['tests']
+  await saveProfile(w,'reader',policy)
+  await w.call('dispatch',{...manual,connectionId:id})
+  await settled(w.desk)
+  assert.match((await w.call('spawns'))[0].error,/listed file/)
+})
+test('Docker failure stops before a model call and no check runs on the host',async t=>{
+  let count=0
+  const w=await workspace(t,async args=>{count++;return worker(args)})
+  const policy=profile(w,'worker')
+  policy.environment='docker'
+  policy.image='hatt-test-missing:nonexistent'
+  await saveProfile(w,'worker',policy)
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/Docker/)
+  assert.equal(count,0)
+  assert.equal(w.item.run.checks.length,0)
+})
+test('a reviewer cannot silently review only part of a patch',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  const policy=profile(w,'reviewer')
+  policy.exclude=['daybook.mjs']
+  await saveProfile(w,'reviewer',policy)
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/partial review/)
+  assert.equal(w.item.run.reviews.length,1)
+})
+test('the last edit and duplicate Docker test use one call and one separately approved check',{skip:!process.env.HATT_DOCKER_TEST},async t=>{
+  const w=await workspace(t,invoke)
+  const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
+    else if(input.includes('No tool calls remain')) {
+      if(!input.includes('No test result yet'))throw Error('Missing check handoff')
+      respond('Edited. Verification pending.')
+    } else if(input.includes('LAST CALL') && input.includes('HATT runs the required check') && input.includes('"op":"patch"'))
+      respond({hatt:[{op:'patch',path:'daybook.mjs',edits:[
+        {find:'const pad',text:'// marker 1\\nconst pad'},{find:'marker 1',text:'marker 2'}
+      ]},{op:'test',index:0}]})
+    else respond({hatt:Array(23).fill({op:'list'})})`)
+  const policy=profile(w,'worker')
+  const check=['node','-e',"require('node:assert').match(require('node:fs').readFileSync('daybook.mjs','utf8'),/marker 2/)"]
+  policy.environment='docker'
+  policy.access.test='ask'
+  policy.tests=[check]
+  await saveProfile(w,'worker',policy)
+  const config=structuredClone(w.p.config)
+  for(const role of ['worker','planner','reviewer'])config[role].connectionId=id
+  await w.call('settings',{config:{...config,check}})
+  await w.edit();await w.approve()
+  await until(()=>w.desk.pending.size || !w.desk.jobs.size,900)
+  const [ticket]=w.desk.view(w.p.id).pending
+  assert.equal(ticket?.key,'test',w.item.error)
+  assert.equal(w.item.stage,'Running checks')
+  assert.equal(w.item.run.checks.length,0)
+  await w.call('permission',{ticket:ticket.id,allow:true})
+  await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  const worker=(await w.call('spawns')).find(s=>s.phase==='work')
+  assert.equal(worker.operations,24)
+  assert.equal(worker.turns,3)
+  assert.deepEqual(worker.tools.filter(t=>t.name==='test').map(t=>t.decision),['deferred','approved'])
+  assert.equal(w.item.run.checks.length,1)
+  assert.equal(w.item.run.checks[0].head,w.item.run.head)
+  assert.equal(w.item.run.checks[0].status,'passed')
+  assert.equal(w.item.run.reviews.length,2)
+})
+
+test('real offline Docker runs a scoped Daybook check and MCP tool without credentials or checkout metadata',{skip:!process.env.HATT_DOCKER_TEST},async t=>{
+  const w=await workspace(t,invoke)
+  const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
+    else if(input.includes('Tool results 1')) {
+      if(!input.includes('observed-result'))throw Error('MCP failed')
+      respond('Changed file')
+    } else respond({hatt:[{op:'create',path:'ok.txt',text:'new file'},{op:'install',index:0},{op:'test',index:0},{op:'mcp',index:0,arguments:{}}]})`)
+  const policy=profile(w,'worker')
+  policy.environment='docker'
+  policy.access.mcp='allow'
+  policy.access.install='allow'
+  policy.installs=[['node','-e',"require('node:fs').writeFileSync('dependency','ok')"]]
+  policy.tests=[['node','-e',"if(!require('node:fs').existsSync('dependency'))process.exit(2)"]]
+  policy.servers=[{tool:'status',command:['node','-e',`require('readline').createInterface({input:process.stdin}).on('line',s=>{
+    const r=JSON.parse(s)
+    if(r.id)console.log(JSON.stringify({jsonrpc:'2.0',id:r.id,result:r.id===1?{protocolVersion:'2025-06-18'}:{content:'observed-result'}}))
+  })`]}]
+  await saveProfile(w,'worker',policy)
+  const config=structuredClone(w.p.config)
+  for(const role of ['worker','planner','reviewer'])config[role].connectionId=id
+  config.check=['node','-e',`const fs=require('fs');if(process.getuid()===0 || fs.existsSync('.git') || !fs.existsSync('ok.txt') || process.env.OPENAI_API_KEY || Object.keys(require('os').networkInterfaces()).length!==1)process.exit(2);console.log('verified')`]
+  await w.call('settings',{config})
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.match(w.item.run.checks[0].output,/verified/)
+  assert.equal(w.item.run.checks[0].environment,'docker')
+})
+
+function temp(t) {
+  const home=mkdtempSync(path.join(os.tmpdir(),'hatt-test-'))
+  t.cleanups=[]
+  t.after(()=>{
+    for (const close of t.cleanups.reverse()) close()
+    rmSync(home,{recursive:true,force:true,maxRetries:5,retryDelay:100})
+  })
+  return home
+}
+async function settled(desk) {
+  for (let i=0;desk.jobs.size && i<1000;i++) await delay(80)
+  assert.equal(desk.jobs.size,0,'worker did not stop')
+}
+function snapshot(i,p) { return JSON.stringify([i.design,i.slices,p.config]) }
+const ok = {verdict:'approve',summary:'Approved',findings:[]}
+test('vault suggestions read only active project summaries, with local Git checkouts inside the development folder',t=>{
+  const home=temp(t)
+  const repo=path.join(home,'example')
+  mkdirSync(path.join(repo,'.git'),{recursive:true})
+  for(const [name,status] of [['example','active'],['old','archived'],['other','source']]) {
+    const dir=path.join(home,'Projects','Game-Dev',name)
+    mkdirSync(dir,{recursive:true})
+    writeFileSync(path.join(dir,'00 Overview.md'),`---\nstatus: ${status}\nsummary: "What changed"\n---\n\nBody stays private.`)
+  }
+  const entries=vaultProjects(home,home)
+  assert.equal(entries.length,1)
+  assert.equal(entries[0].repo,repo)
+  assert.equal(entries[0].summary,'What changed')
+  assert.ok(!JSON.stringify(entries).includes('private'))
+})
+function finding(kind,claim='The date is local',rule='') {
+  return {kind,claim,path:'daybook.mjs:1',evidence:'Reproduce with a late entry',remedy:'Use UTC',rule}
+}
+test('subscription windows preserve real zeroes, remove expired windows and separate cached readings',async t=>{
+  const reset=Math.floor(Date.now()/1000)+900
+  const windows=codexWindows({rateLimitsByLimitId:{codex:{primary:{usedPercent:0,windowDurationMins:300,resetsAt:reset},secondary:{usedPercent:42,windowDurationMins:10080,resetsAt:reset+300}},extra:{primary:{usedPercent:82,windowDurationMins:60,resetsAt:reset}}}})
+  assert.equal(windows.length,3)
+  assert.equal(windows[0].used,0)
+  assert.equal(windows[2].bucket,'extra')
+  assert.equal(quotaSnapshot({at:1,windows},reset*1000).windows.length,1)
+  assert.equal(quotaSnapshot({at:1,windows},(reset+300)*1000),null)
+  assert.equal(claudeWindows({five_hour:{used_percentage:null}}).length,0)
+  const home=temp(t),db=new DatabaseSync(':memory:')
+  t.cleanups.push(()=>db.close())
+  let calls=0
+  const s=new Subscriptions(db,home,async()=>{calls++;return windows})
+  const [first]=await Promise.all([s.refresh(),s.refresh()])
+  assert.equal(calls,1)
+  assert.equal(first.codex.current.windows[1].used,42)
+  assert.equal(first.claude.current,null)
+  assert.throws(()=>s.manual('claude',[{minutes:300,reset,used:101}]))
+  assert.throws(()=>s.manual('claude',[{minutes:300,reset:1,used:0}]))
+  const result=s.manual('claude',[{minutes:300,reset,used:20}])
+  assert.equal(result.claude.current.source,'Manual reading')
+  const bridge=spawnSync(process.execPath,['desk/claude-status.cjs'],{encoding:'utf8',env:{...process.env,HOME:home,USERPROFILE:home},
+    input:JSON.stringify({message:'secret',session_id:'hidden',rate_limits:{five_hour:{used_percentage:7.5,resets_at:reset},seven_day:{used_percentage:33,resets_at:reset+600}}})})
+  assert.match(bridge.stdout,/33%/)
+  const txt=readFileSync(path.join(home,'.hatt-desk','claude-usage.json'),'utf8')
+  assert.ok(!/secret|hidden|message|session_id/.test(txt))
+  const copy=new Subscriptions(db,path.join(home,'.hatt-desk'))
+  assert.equal(copy.usage().claude.current.windows[0].used,7.5)
+})
+test('routing learns only from comparable measured real work within approved options',async t=>{
+  const w=await workspace(t,invoke)
+  const route={...w.p.config.worker,pool:['build']}
+  const config=freeze(w.p.config,w.desk.state.library,{worker:route})
+  const row={phase:'work',role:'worker',status:'completed',stack:w.p.stack,kind:'Bug',typeId:'worker',typeVersion:1,connectionId:'build',connectionVersion:1,policy:{environment:'clone'},task:'private issue',note:'private',round:0,outcome:'accepted'}
+  const insert=r=>w.desk.log.insert(w.p.id,{...row,execution:'harness',shell:false,...r})
+  insert({});insert({})
+  insert({connectionId:'lead'})
+  insert({kind:'Idea'})
+  insert({typeVersion:2})
+  assert.deepEqual(hints(w.desk,w.p,w.item,config),[])
+  const third=insert({})
+  await w.call('rate',{id:third.id,rating:2,note:'private',feedback:'complex'})
+  const result=hints(w.desk,w.p,w.item,config)
+  assert.equal(result.length,1)
+  assert.equal(result[0].accepted,3)
+  assert.equal(result[0].complexity,1)
+  assert.ok(!JSON.stringify(result).includes('private'))
+  assert.deepEqual(hints(w.desk,w.p,w.item,{...config,learn:false}),[])
+  assert.deepEqual(hints(w.desk,{...w.p,demo:true},w.item,config),[])
+  assert.equal(learning(w.desk,{demo:true}).total,0)
+})
+test('review decisions match exact owner rules and detect recurring claims even when another finding changes',()=>{
+  const check={status:'passed'}
+  const reviews=(...items)=>[verdict({...ok,verdict:'changes',findings:items}),ok]
+  const rule='Keep date calculation in the domain layer.'
+  const issue=finding('architecture','Time zone rule',rule)
+  assert.equal(classify(reviews(issue),check,[]).action,'owner')
+  const first=classify(reviews(issue),check,[],rule)
+  assert.equal(first.action,'repair')
+  assert.equal(classify(reviews({...issue,path:'daybook.mjs:15'},finding('defect')),check,[first],rule).action,'repeat')
+  assert.equal(classify(reviews(finding('product')),check,[]).action,'owner')
+  assert.throws(()=>parseFinding({...issue,kind:'bypass'}))
+})
+function assertSameCrew(rows) {
+  assert.equal(new Set(rows.map(r=>r.id)).size,rows.length)
+  assert.equal(new Set(rows.map(r=>r.name)).size,3)
+  for(const role of ['worker','planner','reviewer']) {
+    const sessions=rows.filter(r=>r.role===role)
+    assert.ok(sessions.length>=2)
+    assert.equal(new Set(sessions.map(r=>r.name)).size,1,role)
+  }
+}
+test('owner can revise an existing disputed patch and review again, with linked follow-ups and playtesting',async t=>{
+  const w=await workspace(t,async args=>{
+    if(args.phase==='work')return worker(args)
+    if(args.round===0 && args.role==='reviewer')return answer({...ok,verdict:'changes',findings:[finding('product')],followups:['Support other calendars']})
+    return answer({...ok,followups:['Support other calendars']})
+  })
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.equal(w.item.run.rounds[0].action,'owner')
+  const {head,dir}=w.item.run
+  assert.equal(w.p.items.length,2)
+  assert.equal(w.p.items[1].origin.item,w.item.id)
+  await assert.rejects(w.call('resolveReview',{head:'stale',guidance:'Try UTC.'}),/changed/)
+  await w.call('resolveReview',{head,guidance:'Use UTC.'})
+  await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.equal(w.item.run.dir,dir)
+  assert.notEqual(w.item.run.head,head)
+  assert.equal(w.item.run.reviews.length,4)
+  assertSameCrew(await w.call('spawns'))
+  assert.equal(w.p.items.length,2)
+  await w.call('merge',{head:w.item.run.head,acceptMissing:true,tryout:true})
+  assert.equal(w.item.tryout.status,'pending')
+  const groups=await w.call('portfolio')
+  assert.ok(groups[0].items.some(i=>i.tryout==='pending'))
+  const team=(await w.call('learning')).pairs[0]
+  assert.equal(team.disagreements,1)
+  assert.equal(team.rounds,2)
+  await w.call('playtest',{outcome:'changes',note:'Show the date in the toolbar'})
+  assert.equal(w.p.items[2].status,'inbox')
+})
+test('an interrupted repair carries the reconciled advice only to the next worker with matching scope',async t=>{
+  const calls=[]
+  let failed=false
+  const w=await workspace(t,async args=>{
+    calls.push(args)
+    if(args.phase==='work') {
+      if(args.round===1) { failed=true;throw Error('Interrupted during repair') }
+      return worker(args)
+    }
+    if(args.phase==='reconcile')return answer({decision:'fix',reason:'Test coverage',instructions:'Exercise the actual formatter.'})
+    return answer(failed?ok:{verdict:'changes',summary:'Test gap',findings:['daybook.mjs:1 missing test']})
+  })
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.match(w.item.error,/Interrupted during repair/)
+  const first=w.item.run.dir, previous=structuredClone(w.item)
+  await w.call('retry');await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.notEqual(w.item.run.dir,first)
+  assert.equal(w.item.guidance,'')
+  assert.match(calls.at(-3).prompt,/Exercise the actual formatter/)
+  assert.ok(calls.slice(-2).every(c=>!c.prompt.includes('actual formatter')))
+  assert.equal(new Set(calls.filter(c=>c.role==='planner').map(c=>c.name)).size,1)
+  assertSameCrew(await w.call('spawns'))
+  Object.assign(w.item,previous)
+  const policy=profile(w,'worker')
+  policy.exclude=['private']
+  await saveProfile(w,'worker',policy)
+  await w.call('retry');await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.doesNotMatch(calls.at(-3).prompt,/actual formatter/)
+  assert.notEqual(calls.at(-3).name,calls[0].name)
+})
+test('a disputed claim rechecks only the configured command and a passing check cannot waive a rejection',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(args.role==='planner'?ok:{...ok,verdict:'changes',findings:[finding('dispute')]}))
+  await w.call('settings',{config:{...w.p.config,check:[process.execPath,'-e',"console.log('approved check')"]}})
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/passed twice/)
+  assert.match(w.item.run.rounds[0].experiment.output,/approved check/)
+  assert.equal(w.item.run.round,0)
+  assert.equal((await w.call('spawns')).length,3)
+})
+test('all projects dashboard keeps project-specific IDs and permissions separate',async t=>{
+  const w=await workspace(t,invoke)
+  const dir=path.join(w.desk.home,'..','second')
+  await setupSample(dir)
+  const id=await w.desk.connect({path:dir})
+  await w.desk.handle({action:'capture',project:id,kind:'Idea',title:'Second'})
+  const cfg=profile(w,'reader')
+  cfg.access.read='ask'
+  await saveProfile(w,'reader',cfg)
+  await w.call('dispatch',manual)
+  await until(()=>w.desk.pending.size)
+  const groups=await w.call('portfolio')
+  assert.equal(groups.length,2)
+  assert.equal(groups[1].items[0].title,'Second')
+  assert.equal(groups[0].runs.length,1)
+  assert.equal(groups[1].permissions.length,0)
+  assert.equal(groups[0].permissions.length,1)
+  await w.call('stopTask',{id:groups[0].runs[0].id})
+  await settled(w.desk)
+})
+async function workspace(t,agent) {
+  const home=temp(t), repo=path.join(home,'a checkout')
+  await setupSample(repo)
+  const desk=new Desk(path.join(home,'state'),agent)
+  t.cleanups.push(()=>desk.db.close())
+  const vault=path.join(home,'Notes')
+  mkdirSync(vault)
+  const project=await desk.handle({action:'connect',path:repo,vault})
+  const p=desk.get(project)
+  const call=(action,opts={})=>desk.handle({action,project,id:1,...opts})
+  await call('capture',{kind:'Bug',title:'UTC date',details:'Correct for the time zone'})
+  const item=p.items[0]
+  const edit=()=>call('edit',{design:'Date fix',slices:[{title:'Fix dates',criteria:'Test midnight'}]})
+  const approve=()=>call('approve',{snapshot:snapshot(item,p)})
+  return {desk,p,call,item,edit,approve,vault}
+}
+const answer=value=>({text:JSON.stringify(value),cost:0})
+function worker({dir}) {
+  appendFileSync(path.join(dir,'daybook.mjs'),'// correction\n')
+  return {text:'Patched'}
+}
+
+test('scripted first run, checked draft, question continuity, exact-head approval and local fast-forward',async t=>{
+  const home=temp(t)
+  const desk=new Desk(home)
+  t.cleanups.push(()=>desk.db.close())
+  await desk.init()
+  await settled(desk)
+  const p=desk.state.projects[0], item=p.items[0]
+  const call=(action,opts={})=>desk.handle({action,project:p.id,id:1,...opts})
+  assert.equal(item.status,'ready',item.error)
+  assert.equal(item.run.round,1)
+  assert.equal(item.run.reviews.length,4)
+  assert.equal(item.run.checks.at(-1).status,'passed')
+  const groups=await call('workspace')
+  assert.equal(groups[0].runs.length,7)
+  assertSameCrew(await call('spawns'))
+  assert.equal(groups[0].items[0].head,item.run.head)
+  assert.ok(groups[0].runs.every(r=>!('prompt' in r)&&!('reply' in r)))
+  const evidence=await call('testEvidence')
+  assert.equal(evidence.head,item.run.head)
+  assert.deepEqual(evidence.daybook.map(t=>t.added),[true,false])
+  const results=evidence.daybook.map(test=>trialVerdict({rows:[0,1,2].map(step=>trialRow(test,step))}))
+  assert.deepEqual(results,['Caught this change','Missed this change'])
+  assert.equal(trialVerdict({cancelled:true,rows:[]}),'Cancelled')
+  const h=await call('history')
+  assert.equal(h.questions[0].origin_head,item.run.base)
+  await call('explain',{brief:h.briefs[0].id})
+  await settled(desk)
+  assert.ok(p.readings[0].result,p.readings[0].error)
+  for(const g of h.briefs[0].groups) await call('mark',{brief:h.briefs[0].id,group:g.id})
+  await assert.rejects(call('merge',{head:item.run.base}),/stale/)
+  const head=item.run.head
+  const check=item.run.checks.at(-1)
+  check.status='failed'
+  await assert.rejects(call('merge',{head,acceptMissing:true}),/required check/)
+  check.status='passed'
+  item.run.reviews.at(-1).head=item.run.base
+  await assert.rejects(call('merge',{head}),/reviewers/)
+  item.run.reviews.at(-1).head=head
+  await call('merge',{head})
+  assert.equal(item.status,'shipped')
+  assert.equal(await revision(p.path),head)
+  const next=await call('brief')
+  const later=await call('history')
+  assert.equal(later.briefs.find(b=>b.id===next).base,item.run.base)
+  assert.equal(later.questions[0].origin_head,item.run.base)
+  await call('resolve',{question:later.questions[0].id,text:'UTC'})
+  assert.equal((await call('history')).questions[0].status,'resolved')
+})
+
+test('design, notes, snapshot consent, independent calls, missing checks, stale target',async t=>{
+  const calls=[]
+  const w=await workspace(t,async args=>{
+    calls.push(args)
+    if(args.phase==='plan')return answer({reply:'Proposed',design:'Date only',slices:[{title:'Date only',criteria:'UTC'}]})
+    if(args.phase==='work')return worker(args)
+    return answer(ok)
+  })
+  await w.call('plan',{comment:'Use UTC'})
+  await settled(w.desk)
+  assert.equal(w.item.status,'plan')
+  assert.ok(existsSync(await w.call('export')))
+  const notes=await w.call('notes')
+  assert.match(await w.call('note',{name:notes[0]}),/Date only/)
+  await assert.rejects(w.call('note',{name:'../escape.md'}))
+  await assert.rejects(w.call('export'),/EEXIST/)
+  await assert.rejects(w.call('approve',{snapshot:'stale'}))
+  await w.approve()
+  await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(calls.map(a=>a.role),['planner','worker','planner','reviewer'])
+  assert.equal(calls[0].name,calls[2].name)
+  assert.equal(calls[2].prompt,calls[3].prompt)
+  const head=w.item.run.head
+  await assert.rejects(w.call('merge',{head}),/required check/)
+  writeFileSync(path.join(w.p.path,'new.txt'),'new')
+  await assert.rejects(w.call('merge',{head,acceptMissing:true}),/stash/)
+  await commit(w.p.path,'Other change',true)
+  await assert.rejects(w.call('merge',{head,acceptMissing:true}),/changed/)
+  assert.notEqual(await revision(w.p.path),head)
+})
+test('repeated findings stop before a second automatic repair and block the next slice',async t=>{
+  let workers=0
+  const w=await workspace(t,async args=>{
+    if(args.phase==='work'){workers++;return worker(args)}
+    if(args.phase==='review')return answer({verdict:'changes',summary:'Incorrect',findings:['daybook.mjs:1 fix this.']})
+    return answer({decision:'fix',reason:'Missing test',instructions:'Add a test.'})
+  })
+  await w.edit()
+  await w.approve()
+  await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/Repeated findings/)
+  assert.equal(workers,2)
+  assert.equal(w.item.run.round,1)
+})
+test('failed required check blocks readiness and repairs stop at two rounds',async t=>{
+  const w=await workspace(t,async args=>{
+    if(args.phase==='work')return worker(args)
+    return answer(args.phase==='review'?ok:{decision:'fix',reason:'Failed test',instructions:'Correct the patch.'})
+  })
+  await w.call('settings',{config:{...w.p.config,check:[process.execPath,'-e','console.error(Date.now());process.exit(1)']}})
+  await w.edit()
+  await w.approve()
+  await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/Repair limit/)
+  assert.equal(w.item.run.round,2)
+  assert.ok(w.item.run.checks.every(c=>c.status==='failed'))
+})
+test('pause, drain, cancel and restart do not launch queued or interrupted calls',async t=>{
+  let calls=0
+  const w=await workspace(t,async()=>{calls++;throw Error('unexpected call')})
+  await w.edit()
+  await w.call('mode',{mode:'paused'})
+  await w.approve()
+  assert.equal(w.item.status,'queued')
+  await w.call('mode',{mode:'draining'})
+  assert.equal(w.item.status,'queued')
+  await w.call('cancel')
+  assert.equal(w.item.status,'cancelled')
+  w.item.status='running'
+  w.desk.save()
+  const restart=new Desk(w.desk.home)
+  t.cleanups.push(()=>restart.db.close())
+  assert.equal(restart.get(w.p.id).items[0].status,'blocked')
+  assert.equal(calls,0)
+  assert.equal(restart.jobs.size,0)
+})
+test('invalid verdicts fail closed, adapters isolate roles and preserve unavailable usage',()=>{
+  assert.throws(()=>verdict({...ok,findings:['open']}))
+  assert.deepEqual(uniqueFindings([{findings:['Fix it.','FIX IT']}]),['Fix it.'])
+  const profile={tool:'codex',model:'x',effort:'medium'}
+  assert.ok(invocation(profile,false).includes('read-only'))
+  assert.ok(invocation(profile,true).includes('workspace-write'))
+  assert.ok(!invocation({...profile,tool:'claude'},false).join(' ').includes('Write'))
+  assert.equal(decode('claude','{"result":"ok"}').cost,undefined)
+  assert.equal(decode('codex','{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n{"type":"turn.completed"}').text,'ok')
+})
+test('Ferry Office rotates through 100 Turkish names and keeps portraits stable after a restart', t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const log=new SpawnLog(db)
+  const names=Array.from({length:100},()=>log.insert('sample',{}).name)
+  assert.equal(turkishNames.length,100)
+  assert.equal(new Set(names).size,100)
+  assert.deepEqual(new Set(names),new Set(turkishNames))
+  assert.ok(names.every(name=>/^\p{L}+$/u.test(name)))
+  for(const example of ['Çağrı','İpek','Güneş','Işıl','Öykü'])assert.ok(names.includes(example))
+  const portraits=names.map(face)
+  assert.ok(portraits.every(Boolean))
+  assert.equal(new Set(portraits).size,24)
+  const again=new SpawnLog(db)
+  assert.deepEqual(again.list('sample').map(r=>r.name).reverse(),names)
+  assert.equal(again.insert('sample',{}).name,names[0])
+  assert.equal(again.insert('sample',{name:'İpek'}).name,'İpek')
+  assert.equal(new SpawnLog(db).insert('sample',{}).name,names[1])
+  assert.equal(face(undefined),'')
+  assert.equal(face('unlisted-0123'),'')
+})
+
+test('a busy crew keeps distinct Turkish labels even when the rotation wraps',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const log=new SpawnLog(db)
+  const runs=Array.from({length:102},()=>log.insert('sample',{status:'running'}))
+  assert.equal(new Set(runs.map(r=>r.name)).size,102)
+  assert.ok(runs.every(r=>r.name.split(' ').every(n=>turkishNames.includes(n)) && face(r.name)))
+  log.change(runs[3].id,{status:'completed'})
+  assert.equal(log.insert('sample',{}).name,runs[3].name)
+})
+
+test('previous names and numbered events become Turkish without changing IDs, portraits or messages',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const log=new SpawnLog(db)
+  const insert=db.prepare('INSERT INTO spawns(id,project,data,reply) VALUES(?,?,?,?)')
+  insert.run(1,'test','{}','Original reply')
+  insert.run(7,'test','{}','Review')
+  const e={spawnId:1,agent:'Aster-0001',text:'Aster-0001 reported a problem'}
+  const r={spawnId:7,agent:'Grove-0007'}
+  const p={id:'test',items:[{events:[e]}],readings:[{events:[r]}]}
+  log.importEvents(p)
+  log.importEvents(p)
+  assert.equal(e.text,'Aster-0001 reported a problem')
+  assert.equal(log.get(p.id,1).reply,'Original reply')
+  assert.deepEqual([e.agent,r.agent],['Deniz','Ege'])
+  assert.match(face(e.agent),/col0 row0/)
+  assert.match(face(r.agent),/col2 row0/)
+  for(const event of [e,r])assert.equal(log.get(p.id,event.spawnId).name,event.agent)
+  assert.equal(log.list(p.id).length,2)
+})
+
+test('review portraits use a session ID or a single matching legacy review',()=>{
+  const review={head:'abc',role:'reviewer',verdict:'approve',summary:'Looks good'}
+  const event={spawnId:7,phase:'review',head:'abc',role:'reviewer',text:JSON.stringify(review)}
+  const other={...event,spawnId:8}
+  const history=[event,{...other,head:'old'},{...other,role:'planner'},{...other,phase:'work'},
+    {...other,text:'No reply'},{...other,text:JSON.stringify({...review,verdict:'changes'})},
+    {...other,text:JSON.stringify({...review,summary:'Another result'})}]
+  assert.equal(reviewEvent(history,review),event)
+  assert.equal(reviewEvent(history,{...review,spawnId:999}),undefined)
+  assert.equal(reviewEvent([event,other],review),undefined)
+  assert.equal(reviewEvent([event,other],{...review,spawnId:8}),other)
+})
+
+test('web server serves both Route SVGs and the original Ferry Office PNGs',async t=>{
+  const server=serverFor({})
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const url='http://127.0.0.1:'+server.address().port
+  assert.equal(await (await fetch(url+'/models.js')).text(),readFileSync(new URL('../../web/models.js',import.meta.url),'utf8'))
+  for(const file of ['logo.svg','mark.svg']) {
+    const res=await fetch(url+'/'+file)
+    assert.match(res.headers.get('content-type'),/^image\/svg\+xml\b/)
+    assert.equal(await res.text(),readFileSync(new URL('../../web/'+file,import.meta.url),'utf8'))
+  }
+  for(const name of ['crew','handoff','crossing']) {
+    const res=await fetch(url+'/ferry/'+name+'.png')
+    assert.equal(res.headers.get('content-type'),'image/png')
+    const original=readFileSync(new URL('../../web/ferry/'+name+'.png',import.meta.url))
+    assert.ok(Buffer.from(await res.arrayBuffer()).equals(original))
+  }
+  assert.equal((await fetch(url+'/ferry/other.png')).status,403)
+})
+
+test('board partitions open stages and test evidence preserves hunk line numbers',()=>{
+  assert.deepEqual(['ready','blocked','plan','running','queued','inbox','shipped','cancelled'].map(stagesFor),[0,0,0,1,1,2,3,-1])
+  const files=inspectTests("diff --git a/one.js b/one.js\n+++ b/one.js\n@@ -0,0 +1 @@\n+let i = 1\ndiff --git a/t.spec.js b/t.spec.js\n+++ b/t.spec.js\n@@ -5 +7,2 @@\n-test('before')\n+test('after',()=>{\n+  assert.equal(a,b)\n@@ -15,0 +22 @@\n+})")
+  assert.equal(files.length,1)
+  assert.equal(files[0].lines[0].name,'after')
+  assert.equal(files[0].lines[1].assertion,true)
+  assert.deepEqual(files[0].lines.map(l=>l.number),[7,8,22])
+})
+
+test('API requires exact loopback host, origin and per-process token',async t=>{
+  const w=await workspace(t)
+  const server=serverFor(w.desk)
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.cleanups.push(()=>server.close())
+  const url='http://127.0.0.1:'+server.address().port
+  const token=(await (await fetch(url)).text()).match(/name="hatt" content="(\w+)"/)[1]
+  const post=(secret,origin=url)=>fetch(url+'/api',{method:'POST',headers:{
+    'x-hatt':secret,origin,'content-type':'application/json'},body:'{"action":"view"}'})
+  assert.equal((await post('x')).status,403)
+  assert.equal((await post(token,'https://example.org')).status,403)
+  assert.equal((await post(token)).status,200)
+  assert.ok((await git(w.p.path,['log','-1','--oneline'])).includes('Pad month'))
+})
+
+test('start a project before code exists and refuse to reuse existing folders', async t=>{
+  const home=temp(t)
+  const desk=new Desk(path.join(home,'state'))
+  t.cleanups.push(()=>desk.db.close())
+  const input={action:'createProject',path:path.join(home,'new repo'),vault:path.join(home,'new notes')}
+  const project=await desk.handle(input)
+  assert.equal(await git(input.path,['status','--porcelain']),'')
+  assert.equal(await git(input.path,['branch','--show-current']),'main')
+  const id=await desk.handle({action:'capture',project,title:'The first idea',kind:'Idea'})
+  await desk.handle({action:'edit',project,id,design:'Early design',slices:[{title:'Start',criteria:'Launches'}]})
+  const file=await desk.handle({action:'export',project,id})
+  assert.equal(path.dirname(file),path.join(input.vault,'Plans'))
+  await assert.rejects(desk.handle({...input,vault:''}))
+  await assert.rejects(desk.handle({...input,path:path.join(home,'another')}))
+  assert.equal(existsSync(path.join(home,'another')),false)
+})
+
+test('focused analysis pins an answer to checked anchors and rejects fabricated lines', async t=>{
+  let line=2
+  const w=await workspace(t,async args=>{
+    assert.equal(args.role,'reader')
+    assert.match(args.prompt,/What changed/)
+    return answer({answer:'Dates now use zero padding.',groups:[
+      {id:'padding',title:'Padded dates',changed_paths:['daybook.mjs'],
+        anchors:[{kind:'code',side:'head',path:'daybook.mjs',start_line:line,end_line:line}]}]})
+  })
+  const brief=await w.call('brief',{base:'HEAD~1'})
+  await w.call('explain',{brief,focus:'What changed?'})
+  await settled(w.desk)
+  assert.equal(w.p.readings[0].answer,'Dates now use zero padding.')
+  line=9999
+  await w.call('explain',{brief,focus:'What changed?'})
+  await settled(w.desk)
+  assert.ok(w.p.readings[1].error)
+  assert.equal(w.p.readings[1].answer,undefined)
+  assert.equal((await w.call('history')).briefs.length,2)
+})
+
+test('two slices launch sequentially, drain holds the next wave and cancellation leaves the target clean',async t=>{
+  let runs=0
+  const w=await workspace(t,async args=>{
+    if(args.phase!=='work')return answer(ok)
+    if(++runs===1)return worker(args)
+    await delay(10000,undefined,{signal:args.signal})
+    return worker(args)
+  })
+  await w.call('edit',{design:'Two tasks',slices:[{title:'First',criteria:'First check'},{title:'Second',criteria:'Second check'}]})
+  await w.approve()
+  await w.call('mode',{mode:'draining'})
+  await settled(w.desk)
+  const head=w.item.run.head
+  await w.call('merge',{head,acceptMissing:true})
+  assert.equal(w.item.status,'queued')
+  assert.equal(runs,1)
+  await w.call('mode',{mode:'active'})
+  for(let i=0;i<200 && runs<2;i++)await delay(80)
+  assert.equal(runs,2)
+  assert.equal(new Set((await w.call('spawns')).filter(r=>r.role==='worker').map(r=>r.name)).size,2)
+  await w.call('cancel')
+  await settled(w.desk)
+  assert.equal(w.item.status,'cancelled')
+  assert.equal(await revision(w.p.path),head)
+  assert.equal(await git(w.p.path,['status','--porcelain']),'')
+})
+
+test('reusable types and a real custom CLI receive prompt, flags and report input, output, timing and feedback', async t=>{
+  const w=await workspace(t,invoke)
+  const program=path.join(w.desk.home,'adapter.cjs')
+  writeFileSync(program,`const input=require('node:fs').readFileSync(0,'utf8')
+    if(!input.includes('Look for date parsing') || !input.includes('List the files')) process.exit(2)
+    console.log(JSON.stringify({text:process.argv.slice(2).join(' '),model:'test-model-v2',usage:{input_tokens:33,output_tokens:8,cached_input_tokens:9},cost_usd:0.002}))`)
+  const generation=()=>w.desk.state.library.version
+  const typeId=await w.call('library',{key:'types',version:generation(),record:{role:'reader',name:'Dates',instructions:'Look for date parsing'}})
+  const connectionId=await w.call('library',{key:'connections',version:generation(),record:{
+    name:'Local CLI',tool:'custom',program:process.execPath,args:[program,'{model}','{role}','{mode}','{effort}'],format:'json',model:'test-model',effort:'medium'}})
+  const request={typeId,connectionId,title:'Find files',task:'List the files',version:generation()}
+  await w.call('dispatch',request)
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.tokens,41)
+  assert.equal(r.cacheRead,9)
+  assert.equal(r.cost,0.002)
+  assert.equal(r.actualModel,'test-model-v2')
+  assert.equal(r.type,'Dates')
+  assert.ok(r.seconds>=0)
+  assert.equal((await w.call('spawn',{id:r.id})).reply,'test-model reader read-only medium')
+  await w.call('rate',{id:r.id,rating:4,note:'Clear.'})
+  await w.call('library',{key:'types',version:generation(),record:{id:typeId,role:'reader',name:'Updated',instructions:'New guidance'}})
+  await assert.rejects(w.call('dispatch',request),/changed/)
+  const restart=new Desk(w.desk.home)
+  t.cleanups.push(()=>restart.db.close())
+  const old=restart.log.get(w.p.id,r.id)
+  assert.equal(old.rating,4)
+  assert.equal(old.name,r.name)
+  assert.match(old.prompt,/Look for date parsing/)
+  assert.equal(old.type,'Dates')
+  assert.throws(()=>restart.log.get('other',r.id))
+})
+test('approved automatic selection is constrained to allowed connections and frozen across edits',async t=>{
+  const calls=[]
+  const w=await workspace(t,async args=>{
+    calls.push({phase:args.phase,role:args.role,type:args.config[args.role].type.name,connection:args.config[args.role].name})
+    if(args.phase==='route')return answer({reason:'Narrow fix',worker:{typeId:'specialist-4',connectionId:'read'}})
+    if(args.phase==='work')return worker(args)
+    return answer(ok)
+  })
+  await w.edit()
+  await w.call('mode',{mode:'paused'})
+  await w.call('approve',{snapshot:snapshot(w.item,w.p),routes:{worker:{...w.p.config.worker,pool:['read']}}})
+  await w.call('library',{key:'types',version:1,record:{id:'specialist-4',role:'worker',name:'Another name',instructions:'A changed specialty.'}})
+  await w.call('mode',{mode:'active'})
+  await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(calls.map(c=>c.phase),['route','work','review','review'])
+  assert.equal(calls[1].type,'Bug fixer')
+  assert.equal(calls[1].connection,'Codex · Medium')
+  const runs=await w.call('spawns')
+  assert.equal(new Set(runs.map(r=>r.name)).size,3)
+  assert.equal(runs.find(r=>r.phase==='route').name,runs.find(r=>r.role==='planner' && r.phase==='review').name)
+  assert.ok(runs.find(r=>r.phase==='work').automatic)
+  assert.equal(runs.find(r=>r.phase==='work').outcome,'accepted')
+  await w.call('merge',{head:w.item.run.head,acceptMissing:true})
+  assert.equal((await w.call('spawns')).find(r=>r.phase==='work').outcome,'merged')
+})
+test('unapproved routes stop before edits and preserve failed call metrics',async t=>{
+  const w=await workspace(t,async()=>({...answer({reason:'Unapproved',worker:{typeId:'worker',connectionId:'audit'}}),
+    usage:{input_tokens:3,output_tokens:7}}))
+  await w.edit()
+  await w.call('approve',{snapshot:snapshot(w.item,w.p),routes:{worker:{...w.p.config.worker,pool:['build']}}})
+  await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  const records=await w.call('spawns')
+  assert.equal(records.length,1)
+  assert.equal(records[0].status,'failed')
+  assert.equal(records[0].tokens,10)
+  assert.match(records[0].error,/unapproved/)
+  assert.equal(await revision(w.p.path),w.item.run.base)
+})
+test('manual implementer dispatch follows review gates and rejects types with mismatched permissions',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  const base=await revision(w.p.path)
+  const config={...w.p.config,worker:{...w.p.config.worker,typeId:'reviewer'}}
+  await assert.rejects(w.call('settings',{config}),/does not match/)
+  const {item}=await w.call('dispatch',{typeId:'specialist-5',connectionId:'lead',title:'Add a test',task:'Cover midnight',agentName:'İpek'})
+  await settled(w.desk)
+  const run=w.p.items.find(i=>i.id===item)
+  assert.equal(run.status,'ready',run.error)
+  assert.equal(run.run.reviews.length,2)
+  assert.equal(await revision(w.p.path),base)
+  const records=await w.call('spawns')
+  assert.equal(records.find(r=>r.phase==='work').type,'Test engineer')
+  assert.equal(records.find(r=>r.phase==='work').name,'İpek')
+  assert.ok(records.filter(r=>r.phase==='review').every(r=>r.name!=='İpek'))
+  assert.equal(run.events.find(e=>e.phase==='work').agent,'İpek')
+})
+test('standalone cancellation, failed replies and restart preserve identifiable attempts',async t=>{
+  let count=0
+  const w=await workspace(t,async args=>{
+    if(++count===1)await delay(6000,undefined,{signal:args.signal})
+    throw Error('Harness exited.')
+  })
+  const task={title:'Question',task:'Check dates',typeId:'reader',connectionId:'read'}
+  await w.call('dispatch',task)
+  await delay(20)
+  const [first]=await w.call('spawns')
+  assert.equal(first.status,'running')
+  await w.call('stopTask',{id:first.id})
+  await settled(w.desk)
+  await w.call('dispatch',task)
+  await settled(w.desk)
+  const [b,a]=await w.call('spawns')
+  assert.equal(a.name,first.name)
+  assert.equal(a.status,'cancelled')
+  assert.equal(b.status,'failed')
+  assert.equal(b.tokens,null)
+  assert.notEqual(a.name,b.name)
+  w.desk.log.change(b.id,{status:'running'})
+  const restart=new Desk(w.desk.home)
+  t.cleanups.push(()=>restart.db.close())
+  assert.equal(restart.log.get(w.p.id,b.id).status,'interrupted')
+})
+test('cache accounting is harness specific and missing usage stays unknown',()=>{
+  assert.equal(usage('claude',{usage:{input_tokens:30,output_tokens:2,cache_read_input_tokens:70,cache_creation_input_tokens:5}}).tokens,107)
+  assert.equal(usage('codex',{usage:{input_tokens:30,output_tokens:2,cached_input_tokens:14}}).tokens,32)
+  assert.equal(usage('custom',{usage:{input_tokens:0}}).tokens,null)
+  assert.equal(usage('custom',{usage:{input_tokens:0,output_tokens:0}}).tokens,0)
+})
+
+test('parallel read-only agents can be cancelled individually',async t=>{
+  const w=await workspace(t,async args=>{
+    await delay(args.role==='reader'?5000:150,undefined,{signal:args.signal})
+    return {text:'Inspected'}
+  })
+  const task={title:'Check date logic',task:'Report edge cases',connectionId:'read',agentName:'Çağrı'}
+  await assert.rejects(w.call('dispatch',{...task,typeId:'reader',agentName:'Birch'}),/agent name/)
+  await w.call('dispatch',{...task,typeId:'reader'})
+  await w.call('dispatch',{...task,typeId:'reviewer'})
+  const both=await w.call('spawns')
+  assert.equal(both.filter(r=>r.status==='running').length,2)
+  assert.equal(both.find(r=>r.role==='reader').name,'Çağrı')
+  assert.notEqual(both.find(r=>r.role==='reviewer').name,'Çağrı')
+  await w.call('stopTask',{id:both.find(r=>r.role==='reader').id})
+  await settled(w.desk)
+  const after=await w.call('spawns')
+  assert.equal(after.find(r=>r.role==='reader').status,'cancelled')
+  assert.equal(after.find(r=>r.role==='reviewer').status,'completed')
+})

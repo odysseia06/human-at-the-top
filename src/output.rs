@@ -112,57 +112,69 @@ fn default_state_dir() -> Result<PathBuf> {
 
 /// Refuses a state directory inside the checkout: hatt never writes there.
 pub fn ensure_outside_checkout(state: &Path, checkout: &Path) -> Result<()> {
-    if resolve_existing_prefix(state).starts_with(checkout) {
+    require_outside_checkout(state, checkout, "state directory", "--state-dir")
+}
+
+/// Validates an explicit output before the command opens or creates state.
+pub fn check_checkout_output(path: &Path, checkout: &Path) -> Result<()> {
+    check_new_file(path)?;
+    // The file does not exist. Resolve the directory in which the temporary
+    // file and the final output will be written.
+    require_outside_checkout(parent_dir(path), checkout, "output directory", "--out")
+}
+
+fn require_outside_checkout(path: &Path, checkout: &Path, kind: &str, option: &str) -> Result<()> {
+    let checkout_canonical = std::fs::canonicalize(checkout).map_err(|e| {
+        Error::input(format!(
+            "cannot resolve checkout {}: {e}",
+            checkout.display()
+        ))
+    })?;
+    if resolve_existing_prefix(path)?.starts_with(&checkout_canonical) {
         return Err(Error::input(format!(
-            "the state directory {} is inside the checkout {}; hatt does not write to the \
-             checkout. Choose a --state-dir elsewhere.",
-            state.display(),
+            "the {kind} {} is inside the checkout {}; hatt does not write to the \
+             checkout. Choose a {option} elsewhere.",
+            path.display(),
             checkout.display()
         )));
     }
     Ok(())
 }
 
-/// Canonicalizes the longest existing prefix of `path` and appends the rest,
-/// so a path that does not exist yet still compares like a canonical one.
-fn resolve_existing_prefix(path: &Path) -> PathBuf {
-    let mut existing = path.to_path_buf();
-    let mut rest = Vec::new();
+/// Resolve the deepest existing ancestor. If the rest is missing, it consists
+/// of normal child components and cannot already contain the existing checkout.
+/// Use filesystem-canonical paths on both sides, including Windows verbatim
+/// prefixes and actual filesystem spelling; compare whole path components.
+fn resolve_existing_prefix(path: &Path) -> Result<PathBuf> {
+    let mut existing = path;
     loop {
-        if let Ok(canonical) = std::fs::canonicalize(&existing) {
-            let mut out = strip_verbatim(canonical);
-            for part in rest.iter().rev() {
-                out.push(part);
-            }
-            return out;
-        }
-        match (
-            existing.file_name().map(|n| n.to_owned()),
-            existing.parent(),
-        ) {
-            (Some(name), Some(parent)) => {
-                rest.push(name);
-                existing = parent.to_path_buf();
-            }
-            _ => return path.to_path_buf(),
-        }
-    }
-}
-
-fn strip_verbatim(path: PathBuf) -> PathBuf {
-    #[cfg(windows)]
-    {
-        let text = path.to_string_lossy();
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            return PathBuf::from(format!(r"\\{rest}"));
-        }
-        if let Some(rest) = text.strip_prefix(r"\\?\") {
-            if rest.as_bytes().get(1) == Some(&b':') {
-                return PathBuf::from(rest);
+        match std::fs::canonicalize(existing) {
+            Ok(canonical) => return Ok(canonical),
+            Err(e) => {
+                // Do not guess through a broken link, an inaccessible path,
+                // or an unresolved ".." that could escape a missing parent.
+                if e.kind() == io::ErrorKind::NotFound
+                    && matches!(
+                        existing.symlink_metadata(),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound
+                    )
+                    && existing.file_name().is_some()
+                    && let Some(parent) = existing.parent()
+                {
+                    existing = if parent.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        parent
+                    };
+                    continue;
+                }
+                return Err(Error::input(format!(
+                    "cannot resolve write location {}: {e}",
+                    path.display()
+                )));
             }
         }
     }
-    path
 }
 
 /// The current time in UTC, RFC 3339 with seconds: `2026-12-05T09:30:00Z`.
@@ -243,5 +255,44 @@ mod tests {
         assert!(ensure_outside_checkout(&inside, &checkout).is_err());
         let outside = tempfile::tempdir().unwrap();
         assert!(ensure_outside_checkout(&outside.path().join("state"), &checkout).is_ok());
+    }
+
+    #[test]
+    fn state_uses_path_components_and_existing_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("ReviewRepo");
+        std::fs::create_dir(&checkout).unwrap();
+        let canonical = std::fs::canonicalize(&checkout).unwrap();
+        for root in [&checkout, &canonical] {
+            for state_root in [&checkout, &canonical] {
+                let inside = state_root.join("missing").join("state");
+                assert!(ensure_outside_checkout(&inside, root).is_err());
+            }
+            let sibling = dir.path().join("ReviewRepo backup").join("state");
+            assert!(ensure_outside_checkout(&sibling, root).is_ok());
+        }
+
+        // A case-alias is the same directory on normal Windows volumes, but
+        // must not be conflated on a case-sensitive filesystem.
+        let alias = dir.path().join("reviewrepo").join("state");
+        assert_eq!(
+            ensure_outside_checkout(&alias, &checkout).is_err(),
+            alias.parent().unwrap().is_dir()
+        );
+    }
+
+    #[test]
+    fn state_does_not_guess_through_an_unresolved_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("repo");
+        std::fs::create_dir(&checkout).unwrap();
+        let state = dir
+            .path()
+            .join("missing")
+            .join("..")
+            .join("repo")
+            .join("state");
+        assert!(ensure_outside_checkout(&state, &checkout).is_err());
+        assert!(!dir.path().join("missing").exists());
     }
 }

@@ -28,6 +28,7 @@ use runner::{RunLimits, RunOutcome};
 /// The Git subcommands hatt may run. Nothing else can be spelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sub {
+    Version,
     RevParse,
     MergeBase,
     Log,
@@ -39,6 +40,7 @@ enum Sub {
 impl Sub {
     fn name(self) -> &'static str {
         match self {
+            Sub::Version => "--version",
             Sub::RevParse => "rev-parse",
             Sub::MergeBase => "merge-base",
             Sub::Log => "log",
@@ -87,6 +89,10 @@ const PASSTHROUGH_GIT_ENV: &[&str] = &[
 /// Patch output is decoded text plus headers; allow this much beyond the budget.
 const PATCH_HEADER_SLACK: usize = 64 * 1024;
 const SYMLINK_TARGET_MAX: usize = 4096;
+// v2.45.1 checks GIT_NO_LAZY_FETCH before starting a promisor fetch.
+// Use one conservative floor, including for ordinary clones, so safety does
+// not depend on whether repository configuration changes after opening.
+const MIN_OFFLINE_GIT: (u32, u32, u32) = (2, 45, 1);
 
 #[derive(Debug, Clone)]
 pub struct GitOptions {
@@ -131,6 +137,7 @@ impl GitReader {
             root: dir.clone(),
             options,
         };
+        probe.require_offline_git()?;
         let top = match probe.run(Sub::RevParse, &["--show-toplevel"], None)? {
             Finished {
                 success: true,
@@ -158,6 +165,18 @@ impl GitReader {
             root: canonical(Path::new(top))?,
             options: probe.options,
         })
+    }
+
+    fn require_offline_git(&self) -> Result<()> {
+        let version = self.checked(Sub::Version, &[], Some(1024))?;
+        if supported_git(&version) {
+            return Ok(());
+        }
+        let (major, minor, patch) = MIN_OFFLINE_GIT;
+        Err(Error::input(format!(
+            "hatt requires Git {major}.{minor}.{patch} or newer to guarantee offline reads; found {}",
+            first_line(&version)
+        )))
     }
 
     /// Canonical absolute path of the worktree root.
@@ -547,12 +566,28 @@ impl GitReader {
                 status,
                 stdout,
                 stderr,
-            } => Ok(Some(Finished {
-                success: status.success(),
-                code: status.code(),
-                stdout,
-                stderr,
-            })),
+            } => {
+                // A missing anchor intentionally remains an ordinary false
+                // result from `cat-file -e`; reads that require its contents
+                // should instead explain why they cannot finish offline.
+                if !status.success()
+                    && !(sub == Sub::CatFile && args.first() == Some(&"-e"))
+                    && String::from_utf8_lossy(&stderr)
+                        .lines()
+                        .any(|line| line.starts_with("warning: lazy fetching disabled;"))
+                {
+                    return Err(Error::runtime(
+                        "required Git objects are not available locally; hatt does not fetch \
+                         missing objects. Use a checkout with the required history and file contents.",
+                    ));
+                }
+                Ok(Some(Finished {
+                    success: status.success(),
+                    code: status.code(),
+                    stdout,
+                    stderr,
+                }))
+            }
             RunOutcome::OutputTooLarge => Ok(None),
             RunOutcome::TimedOut => Err(Error::runtime(format!(
                 "git {} did not finish within {} seconds",
@@ -570,7 +605,9 @@ impl GitReader {
                 cmd.env_remove(key);
             }
         }
-        cmd.env("GIT_PAGER", "cat")
+        cmd.env("LC_ALL", "C")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_PAGER", "cat")
             .env("PAGER", "cat")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
@@ -594,6 +631,35 @@ struct Finished {
     code: Option<i32>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+}
+
+fn supported_git(stdout: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(stdout) else {
+        return false;
+    };
+    let Some(version) = text
+        .strip_prefix("git version ")
+        .and_then(|s| s.split_whitespace().next())
+    else {
+        return false;
+    };
+    // Git for Windows adds `.windows.N`; Apple Git adds a separate label.
+    let release = match version.split_once(".windows.") {
+        Some((release, build)) if build.parse::<u32>().is_ok() => release,
+        Some(_) => return false,
+        None => version,
+    };
+    let mut parts = release.split('.');
+    let parse = |part: Option<&str>| part.and_then(|p| p.parse::<u32>().ok());
+    let (Some(major), Some(minor), Some(patch), None) = (
+        parse(parts.next()),
+        parse(parts.next()),
+        parse(parts.next()),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    (major, minor, patch) >= MIN_OFFLINE_GIT
 }
 
 fn scrub_env(key: &OsStr) -> bool {
@@ -694,4 +760,29 @@ fn first_line(stderr: &[u8]) -> String {
 
 fn git_output_error(reason: String) -> Error {
     Error::runtime(format!("unexpected Git output: {reason}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported_git;
+
+    #[test]
+    fn offline_git_floor_rejects_old_and_unknown_versions() {
+        for stdout in [
+            "git version 2.31.0",
+            "git version 2.45.0.windows.1",
+            "git version 2.45.1-rc0",
+            "git version unknown",
+            "2.56.0",
+        ] {
+            assert!(!supported_git(stdout.as_bytes()), "{stdout}");
+        }
+        for stdout in [
+            "git version 2.45.1\n",
+            "git version 2.56.0.windows.1\r\n",
+            "git version 2.50.1 (Apple Git-161)",
+        ] {
+            assert!(supported_git(stdout.as_bytes()), "{stdout}");
+        }
+    }
 }

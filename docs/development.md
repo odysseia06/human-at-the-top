@@ -1,0 +1,93 @@
+# HATT development
+
+[README](../README.md) · [User guide](guide.md) · [Build requirements](guide.md#setup-and-updates)
+
+## Build and test
+
+The Tauri window runs a local Node worker and the Rust reader. The worker communicates over private pipes. The Windows sandbox launcher was tested with Codex CLI 0.177.3.
+
+Follow the [desktop setup instructions](guide.md#setup-and-updates) for the full suite. Use a [separate workspace](../CONTRIBUTING.md#run-an-isolated-workspace) for manual checks. The first Cargo build downloads locked dependencies. Building the Rust component requires Git 2.45.1 or newer, the pinned Rust toolchain and a C compiler for the bundled SQLite.
+
+| Change | Checks from the repository root |
+| --- | --- |
+| Documentation or feature index | `npm run docs:check` |
+| Rust reader or evidence store | `cargo fmt --check` and `cargo test --locked` |
+| Worker, agent integration or web interface | `cargo build --locked` once to populate the cache, then `npm test`. Inspect affected screens in the app. |
+| Desktop shell or packaging | `cargo fmt --manifest-path desktop/Cargo.toml --check` and `npm run desktop:build`. Verify the packaged app with a disposable workspace. |
+
+For a complete local check of the reader and worker, run the following commands.
+
+```sh
+cargo build --locked
+cargo fmt --check
+cargo test --locked --offline
+npm test
+```
+
+`npm test` runs the documentation checks, builds the reader offline and executes the Node test suite. To run one worker test file after building the reader, use `node --test desk/test/recovery.test.js`.
+
+The optional container tests require a running Docker engine and the local image named by `baseImage` in [desk/policy.js](../desk/policy.js). Set `$env:HATT_DOCKER_TEST = '1'` in a separate PowerShell session before running `npm test` there. Otherwise these tests are skipped.
+
+For browser development, `npm run web` serves the same interface on IPv4 loopback at `http://127.0.0.1:4317`. Use `npm stop` to stop that server. Set `HATT_PORT` for both commands to change the port. Desktop and browser instances take an exclusive lock on the same workspace.
+
+## Updating the feature index
+
+Edit [the user guide](guide.md). Between the `features:start` and `features:end` comments, each level-two heading names an area. Its first paragraph supplies the summary in the README. A level-three heading adds a guide topic under that area. Use level four for subsections that need no index entry.
+
+Use unique headings with words separated by spaces or hyphens. GitHub derives link targets from the headings. When a topic needs a separate page, keep its heading and a short description in the guide and link to the new page there. Keep drafts and developer instructions outside the published section.
+
+- `npm run docs:watch` updates the README as you save changes to the guide.
+- `npm run docs:sync` updates it once. Only the marked feature index is replaced.
+- `npm run docs:check` checks the index and local links without rewriting files. It also runs before `npm test`.
+
+Commit the guide and updated README together. Change platform availability and download links only after verifying the corresponding build.
+
+## Custom command protocol
+
+The JSON tool protocol below applies only to custom CLI connections. Each operation costs one call. A `patch` operation groups up to 16 exact replacements in one file. HATT validates every replacement in order before writing the file. The agent sees the remaining budget and a reminder to prioritize edits on the last call.
+
+When edits use the last available calls and the only additional operation is a trailing Docker test identical to the required check, HATT logs it as **deferred**. The normal verification step requests permission and runs that check on the committed patch. This applies only without extra setup commands. For any other oversized batch HATT rejects the entire batch. With calls remaining, it asks once per session for a smaller batch. That reply counts toward model usage.
+
+HATT substitutes `{model}`, `{effort}`, `{role}`, `{phase}` and `{mode}` directly without a shell. The requested harness mode is `read-only`. A model can ask HATT to perform operations by returning a JSON reply such as `{"hatt":[{"op":"read","path":"src/main.rs"}]}`. The next prompt includes the result. The prompt lists available operations. A final answer uses the task's required format.
+
+Select plain text for a final answer on stdout. For usage reporting, select JSON and emit one object with this shape. The `text` field holds the model's final string, including structured output if requested by the stage.
+
+```json
+{"text":"Analysis complete","model":"local-model","usage":{"input_tokens":1200,"output_tokens":145,"cached_input_tokens":500},"cost_usd":0.002}
+```
+
+For custom JSON, input tokens include cached tokens. The Claude adapter combines [the three reported input categories](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). Missing data stays unknown. Estimated costs can differ from subscription charges. Historical calls retain their previously stored totals.
+
+## Catch Up development tools
+
+The desktop worker invokes the Rust `hatt` executable. The commands below exercise the reader directly. Desktop users can work entirely in [Catch Up](guide.md#catch-up).
+
+Run these commands from the HATT source directory to try a small example with a prepared draft. Choose a new directory for the example. The first command creates a Git repository with a short history and writes the draft beside it.
+
+```sh
+cargo run --locked --example demo -- target/csv-demo
+cargo run --locked -- --state-dir target/csv-demo/state catch-up --repo target/csv-demo/repo --base HEAD~2 --head HEAD~1 --draft target/csv-demo/draft-a-b.json
+cargo run --locked -- --state-dir target/csv-demo/state status --repo target/csv-demo/repo
+```
+
+Open the file on the `html` line in a browser. Use the IDs in the brief to mark groups you understand and record questions. After `cargo build --locked`, the executable is under `target/debug/`. The commands below assume it is on your `PATH`.
+
+```text
+hatt catch-up --repo PATH --base REV --head REV [--draft FILE] [--out FILE]
+hatt catch-up --repo PATH --head REV
+hatt mark --brief ID --group ID --understood [--accept-limits]
+hatt question add --brief ID --group ID --text TEXT [--anchor SIDE:PATH:START-END]
+hatt question resolve --id ID --note TEXT
+hatt status --repo PATH
+hatt export --repo PATH --out FILE
+```
+
+By default, the CLI stores state in your user data directory. Use `hatt --state-dir DIR` before the subcommand to choose a different location outside the checkout you’re reading. Pass the same directory each time to revisit saved questions and checkpoints.
+
+The desktop stores its own evidence under `~/.hatt-desk/history/` by default. To inspect that store, pass `--state-dir` with the full path to `history/`.
+
+### Factual brief limits
+
+- The CLI reads committed changes only. It ignores the working tree and runs no tests.
+- HATT does not lazily fetch missing objects from partial clones. If needed objects are missing, use a complete local checkout.
+- A brief reads up to 50 changed paths or 1 MiB of patch text. Past that it is partial and cannot move the checkpoint.

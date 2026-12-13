@@ -73,8 +73,10 @@ pub fn catch_up(
 ) -> Result<CatchUpReport> {
     let git = ctx.open_git(repo)?;
     if let Some(out) = out {
-        output::check_new_file(out)?;
+        output::check_checkout_output(out, git.root())?;
     }
+    let briefs_dir = ctx.state_dir.join("briefs");
+    output::ensure_outside_checkout(&briefs_dir, git.root())?;
     let draft = draft_path.map(draft::read).transpose()?;
     // Read state without creating it: a failed run leaves no trace.
     let existing = Store::open_existing(&ctx.state_dir)?;
@@ -125,7 +127,6 @@ pub fn catch_up(
         questions.iter().map(|q| question_view(&git, q)).collect();
 
     let now = output::now_utc();
-    let briefs_dir = ctx.state_dir.join("briefs");
     fs::create_dir_all(&briefs_dir)
         .map_err(|e| Error::runtime(format!("cannot create {}: {e}", briefs_dir.display())))?;
     let row = store.register_brief(&root, &brief, &advance, &now, |label| {
@@ -322,18 +323,18 @@ pub fn question_resolve(ctx: &Context, id: &str, note: &str) -> Result<QuestionR
     store.resolve_question(qid, note, &output::now_utc())
 }
 
-/// State for the checkout containing `repo`, if hatt has any.
-fn repo_state(ctx: &Context, repo: &Path) -> Result<(GitReader, Option<(Store, RepoRow)>)> {
-    let git = ctx.open_git(repo)?;
+/// State for this checkout, if hatt has any.
+fn load_repo_state(ctx: &Context, git: &GitReader) -> Result<Option<(Store, RepoRow)>> {
     let Some(store) = Store::open_existing(&ctx.state_dir)? else {
-        return Ok((git, None));
+        return Ok(None);
     };
-    let row = store.repository(&root_key(&git))?;
-    Ok((git, row.map(|r| (store, r))))
+    let row = store.repository(&root_key(git))?;
+    Ok(row.map(|r| (store, r)))
 }
 
 pub fn status(ctx: &Context, repo: &Path) -> Result<String> {
-    let (git, state) = repo_state(ctx, repo)?;
+    let git = ctx.open_git(repo)?;
+    let state = load_repo_state(ctx, &git)?;
     let mut out = String::new();
     let line = |out: &mut String, label: &str, value: &str| {
         out.push_str(&format!("{label:<12}{value}\n"));
@@ -428,9 +429,9 @@ pub struct ExportSummary {
 }
 
 pub fn export(ctx: &Context, repo: &Path, out: &Path) -> Result<ExportSummary> {
-    let (git, state) = repo_state(ctx, repo)?;
-    output::check_new_file(out)?;
-    let Some((store, repo)) = state else {
+    let git = ctx.open_git(repo)?;
+    output::check_checkout_output(out, git.root())?;
+    let Some((store, repo)) = load_repo_state(ctx, &git)? else {
         return Err(Error::input(format!(
             "no hatt state for {}; nothing to export",
             git.root().display()

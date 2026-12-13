@@ -1,0 +1,221 @@
+# HATT user guide
+
+[README](../README.md) · [Setup and updates](#setup-and-updates) · [Feature index](../README.md#features) · [Data and trust](#data-and-trust)
+
+## Setup and updates
+
+To build from source on Windows 11, [check for MXC support](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility) and install these tools.
+
+- [Git](https://git-scm.com/install/windows) 2.45.1+ and [Node.js](https://nodejs.org/en/download) 24+ with npm
+- [Windows prerequisites for Tauri](https://v2.tauri.app/start/prerequisites/#windows) (Rust via rustup, C++ Build Tools and WebView2)
+- The [standalone Codex CLI](https://github.com/openai/codex#installing-and-running-codex-cli) on your `PATH`. HATT uses its sandbox for all agents, including Claude Code, and for checks outside Docker.
+
+The repository pins Rust 1.100.1 in `rust-toolchain.toml`. From the repository root, run `npm start` to build and launch HATT. The local package is unsigned and has no installer. Use **Agents → Run controls → Test sandbox** to check local file restrictions without a subscription.
+
+`npm start` reuses the existing executable. After pulling changes, choose **Quit HATT** in the tray while the app is idle, then run these commands from the repository root.
+
+```powershell
+npm run desktop:build
+npm start
+```
+
+You can also launch `target/HATT/HATT.exe`. Keep its `runtime` folder next to it. Closing the window keeps the queue running in the system tray. Click the tray icon or open HATT again to return. Background notifications announce decisions and permission requests without including project data.
+
+<!-- features:start -->
+
+## Projects and planning
+
+Track work across repositories, define acceptance criteria and approve plans.
+
+### Connect a project
+
+Configure a Git identity before running a real project. **Connect project** accepts a trusted local checkout with at least one commit. **Start a new project instead** creates a new folder and an empty initial commit on `main`.
+
+In **All projects**, **Browse vault** reads project overviews in `Projects/Software` and `Projects/Game-Dev` and suggests nearby Git folders for you to check. It connects nothing automatically. Set `HATT_PROJECTS` to change the parent directory for checkout suggestions. Set `HATT_VAULT` to your vault root if it is outside the default sibling `obsidian/everything-vault` folder.
+
+If you keep project notes in Obsidian, select the folder for this project. Import Markdown when capturing a request or export a draft to `Plans/`. HATT refuses to overwrite existing notes.
+
+### Work board
+
+**All projects** shows pending decisions and permissions, active work, recent merges, open questions and subscription usage across connected projects.
+
+**Board** groups requests by stage. Select a project in the sidebar or view all projects together. Filter by request type or drag cards within a column to change the display order. This leaves the execution order unchanged.
+
+- **Changes** shows the diff. **Tests** highlights likely test additions and shows the recorded check output for the selected commit.
+- **Routes** and **Timeline** show agent sessions, review rounds and timing. Select a linked author in **Discussion** or **Reviews** to inspect a specific call.
+- **Review & merge** opens the final diff for approval. After merging, open **Request & plan** to inspect the commit in **Catch Up**.
+
+### Run a request
+
+Start with **New request**. Draft with the orchestrator, discuss revisions or write the design and acceptance criteria yourself. Approve the exact plan and run settings. HATT calls each independently reviewable part of a request a *slice*. Each approved slice gets a separate checkout from the target branch. Only committed content is cloned, so uncommitted changes and ignored dependencies are absent.
+
+One orchestrator follows a request from planning through routing, review and reconciliation. Each slice gets an implementer and reviewer who keep their names and portraits for revisions. Every session starts fresh with separate usage and log entries. A name already active elsewhere gets a substitute.
+
+### Project queues
+
+Per project, one implementation slice runs at a time. **Pause** holds the next step after an in-flight call finishes. **Drain** holds the next slice. **Cancel** requests termination and keeps the checkout. On restart, interrupted work requires inspection and queued work pauses. Separate projects can progress concurrently.
+
+## Agents and permissions
+
+Choose providers and roles, restrict file and tool access and set spending limits.
+
+### Assign agents
+
+1. In **Agents → Agent types**, edit or duplicate instructions. Start with the orchestrator, implementer, reviewer or code analyst. Additional presets cover bug fixes, tests, reliability review and onboarding. Types are reusable across projects. A type’s base role determines its permitted stage.
+2. In **Connections**, select a model next to its harness and choose **Set up**. Check the name, model and effort, then save the connection. Choose **Sign in to Codex** to open the official browser flow. Sign in to Claude through your regular Claude Code installation. Routing notes help the orchestrator choose a connection.
+3. In **Project defaults**, choose each pairing. For implementation and independent review, **Let orchestrator pick** limits automatic choices to the checked connections and types with the right base role. Both choices are made in one additional call per slice. Invalid choices stop the run. Picks hold for repairs. Approval captures the current instructions and settings.
+4. Use **Spawn agent** to request a one-off report or give an implementer a single slice. Pick an **Agent name** to preview the portrait or leave it on **Automatic**. If your pick is in use when the run starts, HATT chooses an available name. Read-only tasks can run concurrently and be cancelled individually. An implementation goes through checks, two independent verdicts and human merge.
+
+### Model selection
+
+Opening **Agents → Connections** queries the installed harnesses. HATT caches each list in memory for one hour. **Refresh models** checks both immediately and marks additions since the previous check in this session. If a refresh fails, HATT labels the previous list and leaves saved connections intact. **Add connection → Model → Enter a model ID** also works when discovery is unavailable. Custom programs use manual IDs and are never executed for discovery.
+
+- Codex supplies models, effort settings and suggested upgrades through [model/list](https://learn.chatgpt.com/docs/app-server). Before sign-in, the list previews the CLI's bundled choices in a temporary profile. After sign-in HATT queries its own account. **Review upgrade** opens an editable proposal when the recommended model is listed.
+- Claude Code supplies [model metadata](https://code.claude.com/docs/en/agent-sdk/typescript) during initialization in an empty sandbox. Select a pinned version to use its exact ID or **follow latest** to let Claude Code resolve the family alias each session.
+- **Harness default** leaves that argument to the CLI. Model discovery sends no task or project data and does not verify that a particular model request will succeed. A refresh never changes assignments. Use **Edit** to update a saved connection for future approvals. Approved runs keep the original settings, including any aliases that can resolve to newer models.
+
+### Claude Code and Codex sessions
+
+HATT starts the CLI inside a fresh Windows MXC sandbox for every assignment, including existing profiles. It grants minimal runtime access, private scratch space, the CLI and a scoped copy of approved files. Only implementation sessions can write that copy. There is no fallback to running an agent directly on the host. The harness manages its conversation, tool use and error recovery. HATT manages time, usage checks, Git, independent reviews and merge approval. A later revision starts a new session with the same agent identity.
+
+Built-in harnesses use the [managed network proxy](https://developers.openai.com/codex/permissions/) with a separate domain list per provider. [Windows MXC permits host loopback](https://developers.openai.com/codex/windows/) in this mode, including other local services besides HATT's tool endpoint. Treat those services and the installed CLIs as trusted. HATT's approved web tool is a separate, host-mediated capability. Offline commands, custom programs and project checks receive neither the provider login nor the provider proxy.
+
+- [Claude Code](https://code.claude.com/docs/en/cli-reference) receives read-only access to the existing `.credentials.json` file. Refresh expired credentials through Claude Code outside HATT. Restricted mode allows Read, Glob and Grep. Implementers also get Write and Edit. Shell access is disabled.
+- [Codex](https://developers.openai.com/codex/noninteractive/) uses ephemeral sessions and a separate writable `CODEX_HOME` under HATT's `codex-account/`. HATT never copies the regular Codex login. Sign in once before approving a run that includes a Codex connection or candidate. The login and usage reader run as local account utilities with fixed arguments and no project context.
+- Codex uses scoped file tools. **Agents → Run controls → Environment → Codex shell outside Docker** adds a PowerShell tool beyond the configured command list. Each call runs in a separate offline MXC sandbox. It shares the disposable workspace, read-only for non-workers. Shell state resets after each call.
+- A short-lived local MCP server exposes applicable tools for approved Docker tests, setup, configured services, fixed web pages and scoped file actions. Docker profiles always disable the host shell. Project commands in Docker operate on a snapshot of the proposal. The required check runs again on the committed patch.
+- HATT excludes Git metadata, common credential paths and local harness configuration directories from the working copy. The copy is limited to 256 MiB. Worker imports accept UTF-8 files up to 1 MiB each and 16 MiB combined before and after. HATT validates scope, verifies that the original files still match and collects any requested file approvals before copying edits into the isolated clone. Failed sessions discard the temporary copy. Inspect the approved scope for secrets before starting.
+- Run log records observed tools and terminal usage. Tool counts come from CLI events and MCP requests. HATT can stop an over-budget session after a built-in tool starts. A provider may report token and cost totals only at the end, so a session can exceed a limit. HATT checks totals before importing edits. Context figures describe the launch prompt. The harness controls subsequent compaction. Older text-only sessions remain in the log.
+
+### Run controls
+
+Open **Agents → Run controls**. Each project has its own settings per agent type. In **Project defaults** or the confirmation dialog, expand **Run controls** to reuse an environment, permission profile, context policy or budget from another type with the same base role. In automatic mode a chosen type brings its own settings unless you pinned a component. Expand the candidates to inspect their limits before approval.
+
+| Environment | What the app does |
+| --- | --- |
+| Read-only snapshot | Reads eligible files from the current checkout. Available for planning, reviews and explanations. |
+| Git clone | Applies approved edits in a clone. The project check runs on a fresh scoped copy inside offline MXC. |
+| Docker checks | Applies approved edits in the clone. Runs allowed commands, stdio MCP tools and the project check in disposable offline containers with a scoped source copy. |
+
+Use **Test Docker** to run a diagnostic with the local `node:24.17.0-bookworm-slim` image. Set the image for your project in **Environment**. It must be installed locally and include `/bin/sh`, `cp` and your build tools. Pin an image digest for repeatability. The app resolves an image ID at run time and never pulls an image or falls back to a host command. The container runs as UID 1000 with limited CPU, memory and processes. A read-only snapshot excludes Git metadata and common credential files. Commands run on a writable temporary copy. Only edits through the app reach Git. Use an image containing dependencies for the required check.
+
+**Permissions** lets you allow, deny or ask for individual capabilities. A pending request appears in **Decisions** and above the current project page. The timer keeps running. Approval applies to that request only. Project reads cover the listed scope for one session. Edits require implementation scope. Agent selection requires an approved pool. The app owns Git operations and every merge needs human approval.
+
+- Use exact repository-relative file or folder paths with forward slashes. Exclusions win. Read-only snapshots may include uncommitted and untracked, non-ignored files. Ensure allowed files, imported notes and discussion contain no secrets. A review stops if the patch touches excluded files.
+- Configure exact test and offline setup argument arrays, one per line, for Docker tools. A setup command repeats before subsequent agent tests in that session. The mandatory project check starts fresh and uses the command in **Project defaults**. Use a prepared Docker image for checks needing extra toolchains or package caches.
+- Web access uses exact owner-entered HTTPS pages, fetched by the host without redirects or cookies. There is no general network access inside containers. Each allowed MCP entry names an exact tool and a command in the local image, e.g. `{"tool":"lookup","command":["node","/opt/docs.mjs"]}`. The client supports stdio protocol `2025-06-18`.
+
+**Context** controls product and architecture excerpts, related issues, discussion, file lists and tool results. The app estimates tokens from UTF-8 bytes divided by four. It preserves the required task and patch, favors recent results when compacting and stops if the required content cannot fit. The window and reserved output describe the app's prompt allocation. Providers can add their own tokens. The run log retains the latest assembled prompt and a summary of sources.
+
+**Budget** sets wall time, concurrency, tool calls, repair rounds, input, output, cumulative tokens and USD. The orchestrator's request limits include prior planning, assignment, workers, reviews, repairs, retries and subsequent slices. Usage ceilings are checked between replies and can be exceeded by one call. An active limit stops the run if its metric is unavailable. Zero token and USD limits leave those metrics uncapped. Configure USD per million input and output tokens on connections for estimates when provider cost is absent. Claude also receives the remaining USD allowance. A subscription bill may differ.
+
+### Custom agents
+
+Choose **Custom CLI or local model runner** for a trusted self-contained executable that accepts the prompt on standard input. Custom programs run in offline MXC with an empty working directory. For an interpreter, HATT can grant read access to one absolute JS, Python or PowerShell script as the first argument. Programs needing a remote API, local model server or access to a user profile will fail. Never put credentials in the arguments or prompts.
+
+See the [custom command protocol](development.md#custom-command-protocol) for arguments, tool calls and response formats.
+
+## Checks and review
+
+Inspect check results, compare independent reviews and request changes on specific lines.
+
+### Project checks
+
+Configure one required check as a JSON argument list, for example `["cargo","test","--locked"]` or `["node","--test"]`. Use a native executable on PATH or an absolute path. There is no implicit shell. A failed required check blocks the merge. With no check configured, the owner must explicitly accept that gap.
+
+HATT commits the patch, runs the check and asks the orchestrator and reviewer to assess the same commit independently. Neither sees the other’s verdict. Each repair requires a fresh check and both reviews.
+
+HATT groups duplicate findings and allows up to two automatic repair rounds. Repeated findings, disputed changes, invalid replies, a patch over 90 KB or the repair limit bring the work back to you.
+
+### Notes and revisions
+
+1. On **Request & plan** or **Changes**, select a line number, optionally select the last line of a range, then choose **Add private note**. Save notes locally. **Mark version read** sets the baseline for **Compare with last read**. Approval marks that plan read. Notes retain their original excerpt after a change. Confirm any reattachment yourself.
+2. Select the notes to include in **Discuss & revise**, **Give a decision** or **Request revision**. A requested revision withdraws merge readiness, spends a repair round and requires new checks and both verdicts. Selected comments go only to the planner drafting the plan or the worker revising the patch. The local run log can retain prompts. A follow-up puts the note in a new inbox request.
+
+### Review and recovery
+
+In **Project defaults**, enter one approved architecture rule per line. **Reviews** records findings against the commit, who raised them, the evidence and how each round ended.
+
+- Concrete defects and violations of a quoted project rule can go to repair within the configured limit. A repeated finding without new evidence stops the loop.
+- A technical dispute can rerun the configured check on the same commit. If the result changes, no check is configured or the defect cannot be reproduced, HATT stops for you. A failing check alone cannot identify the cause.
+- Product choices and architecture claims without a matching rule come to you. **Give a decision** can request another revision in the existing checkout while a repair round remains. The revised commit must pass checks and both reviews. Merge remains a human action.
+
+**Board**, **Decisions** and **All projects** explain what is waiting. Tool permissions appear separately. Provider limits are observations, with source and time when known. They never switch connections or authorize spending. **Inspect diagnostic** previews a short local report. Review the text for anything sensitive before creating the linked inbox request. Redaction is best effort.
+
+### Interrupted reviews
+
+If the independent reviewer failed before returning a verdict, **Retry independent review** can keep the passed check and first verdict. It starts one new reviewer session. A valid objection still goes through the ordinary repair or decision path. Reviewers work independently and only you can merge.
+
+HATT rechecks both Git checkouts, the approved scope and review inputs, the original team, isolation, login and remaining budget. A refusal before dispatch requires another click. An uncertain live session, old run without saved evidence, missing check or changed patch requires inspection or a fresh run. Restarted queues stay paused.
+
+After an interrupted automatic repair, **Start fresh run** keeps the old checkout for inspection and starts from the current target. With the same implementer type, connection, file scope and check, the worker gets the orchestrator’s last repair instructions unless discussion is excluded. You can leave guidance blank. The reviewers get an independent view of the new patch.
+
+## Merging and playtests
+
+Approve a local merge, record manual test results and open follow-up requests.
+
+### Merge locally
+
+Choose **Review & merge** for the final diff. Review the check output and both verdicts for the commit, then choose **Merge locally**.
+
+HATT verifies the clean target branch and worker head again, then fast-forwards locally. It never pushes a branch or opens a PR. A changed target requires a new run. Remote CI, branch protection and deployment are outside this workflow.
+
+### Record a playtest
+
+Each merged slice adds its approved criterion to **Playtests**. Split a combined criterion if needed. A pass or failure records the tested build, steps and observed result. A failure in a connected project links to an inbox follow-up. Retesting keeps earlier observations. The optional final-merge checkbox lists pending playtests in **All projects**.
+
+## Catch Up
+
+Trace a commit to the original request, review decisions and outstanding questions.
+
+### Inspect a merged change
+
+Open **Request & plan** on a merged request and choose **Inspect** beside the commit ID. Expand a review round to see each reviewer’s verdict and findings.
+
+Look under **Shipped evidence** for the corresponding checks, review rounds, owner decisions, sessions and playtests. A partial match shows evidence for the whole shipped slice. Missing or overlapping records and unavailable Git history are identified explicitly. Coverage checks are limited to 3,000 commits per range.
+
+### Compare revisions
+
+Use **Catch Up** to search the last 60 commits on `HEAD`. Select a commit to compare it with its first parent, or choose **Compare revisions** to specify a local range.
+
+**Merged PR** looks up a merged GitHub pull request over the network using an authenticated `gh` installation. The Git objects must already be available locally. For an ambiguous squash or rebase, verify the base yourself.
+
+Choose **Ask the analyst** to request an explanation or ask about a specific change. HATT checks that cited lines exist in the commit. Assess the explanation against the cited code and test results.
+
+### Questions and reading progress
+
+Select **Ask later** on a group to save a question. You can include a code reference such as `head:src/file.rs:12-19`. Under **Open questions**, choose **Original brief** to return to the change or **Resolve** to record the answer.
+
+**Understood** records your progress through each group. When an eligible brief is complete, **Since checkpoint** shows changes from that point. Reading progress never grants merge approval. Choose **Defer** to save a brief for later.
+
+## Usage and results
+
+Compare agent outcomes, review session costs and track subscription limits.
+
+### Run log
+
+**Run log** keeps a separate entry for each call, even when a name returns. Open an entry to see the prompt, reply, task, outcome, elapsed time and reported usage. Rate a result from 1–5 and add a note. **Performance** compares calls within the project by phase, type version, connection version, model and effort. Filter by task and inspect sample sizes. A completed call can still produce a rejected patch.
+
+A slice can use up to 11 agent sessions with two repair rounds, or 12 with automatic selection. A session can make multiple model calls as the agent requests tools. A batch can contain 1–12 slices. Planning messages, analyst requests, manual retries and restarts add sessions.
+
+### Learn from results
+
+**Learning** compares first-pass acceptance, repairs, failed sessions, median time, owner ratings and reviewer disagreement. Open a named session to record a useful catch, false alarm, unnecessary complexity or regression.
+
+Automatic selection can use aggregate outcomes as a tie-breaker after three comparable sessions. Matching includes technology, request kind, stage, agent type and connection versions, model, effort and environment. Only approved candidates are eligible. Historical prompts, diffs and personal feedback text stay out of the selection evidence. Disable this in **Project defaults**. A small sample or a disagreement alone says little about quality.
+
+### Monitor subscriptions
+
+**Subscriptions** shows the account-wide percentage used, remaining allowance, local reset time and change within a window. Other tools and devices can contribute. Each provider controls which windows it reports. Token counts in individual logs remain separate.
+
+- HATT uses its own Codex login for `account/rateLimits/read` on the [app server](https://learn.chatgpt.com/docs/app-server). Readings from the former system login are excluded. With Board, All projects or Subscriptions open, HATT refreshes up to once every five minutes. **Refresh usage** requests a reading without sending a model prompt.
+- The optional [Claude Code status line](https://code.claude.com/docs/en/statusline) runs `desk/claude-status.cjs` with Node. It displays usage and writes just the numeric windows, reset times and observation time to `~/.hatt-desk/claude-usage.json`. Configure the command with absolute paths and preserve any existing customization. Interactive responses update this snapshot when the provider supplies limits. Headless runs may leave it unchanged.
+- A reading over 15 minutes old is labeled **Last known**. Expired windows disappear. **Enter reading** lets you supply a missing percentage and reset time. HATT keeps up to 31 days of samples locally. A later provider reading replaces a manual one.
+
+<!-- features:end -->
+
+## Data and trust
+
+Use this single-user app on a trusted computer. The desktop worker uses private pipes. The optional browser server and per-session MCP tools listen on IPv4 loopback. Treat the local account, repositories, installed CLIs, images and check commands as trusted. HATT still performs file imports, Git operations and approved web requests on the host. Review the configured command and repository before approving. Agent calls can send code, notes and discussion to the selected provider. Factual Catch Up briefs require no model calls.
+
+The default app data directory is `~/.hatt-desk`. Set `HATT_HOME` to change it. It holds the queue in `desk.sqlite`, isolated clones under `runs/` and the Rust evidence store under `history/`. Keep the app data directory outside all checkouts. Local records can contain source, prompts and tool output. Retained clones consume disk space. Back up state before upgrades.

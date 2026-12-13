@@ -1,0 +1,22 @@
+name: Feature request
+description: Describe a task that HATT could support better.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the current workflow and where it breaks down. Omit private project details.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a successful result look like?
+      description: Give a concrete example of something you could verify in the app.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Alternatives or constraints
+      description: Mention any workaround or limits on permissions, provider usage or platforms that matter for this task.

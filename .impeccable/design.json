@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T14:27:05.9820391Z",
+  "title": "Design System: Human at the Top",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink"
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted text"
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Divider"
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Ivory rail"
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Workspace"
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Cobalt"
+      },
+      "orange": {
+        "role": "primary",
+        "displayName": "Vermilion"
+      },
+      "green": {
+        "role": "secondary",
+        "displayName": "Approval green"
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "Review amber"
+      },
+      "blue": {
+        "role": "secondary",
+        "displayName": "Work blue"
+      },
+      "red": {
+        "role": "secondary",
+        "displayName": "Blocker red"
+      },
+      "soft": {
+        "role": "neutral",
+        "displayName": "Soft gray"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Panel white"
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control outline"
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Keyboard focus"
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Primary hover"
+      },
+      "accent-active": {
+        "role": "primary",
+        "displayName": "Primary pressed"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Page heading",
+        "purpose": "Names the current page or request."
+      },
+      "section": {
+        "displayName": "Section heading",
+        "purpose": "Introduces a list or an evidence group."
+      },
+      "title": {
+        "displayName": "Decision title",
+        "purpose": "Names a request within a decision row."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Sets the base size and the rhythm of the interface."
+      },
+      "label": {
+        "displayName": "Status label",
+        "purpose": "Pairs a work state with a line icon."
+      },
+      "meta": {
+        "displayName": "Metadata",
+        "purpose": "Carries request numbers and times."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Distinguishes commit IDs, commands and diffs."
+      }
+    },
+    "shadows": [
+      {
+        "name": "dialog",
+        "value": "0 22px 68px #111a1638",
+        "purpose": "Open dialog"
+      },
+      {
+        "name": "dialog-entry",
+        "value": "0 8px 18px #111a1628",
+        "purpose": "First frame of the dialog entrance"
+      },
+      {
+        "name": "drawer-overlay",
+        "value": "0 0 0 100vw #151a1833",
+        "purpose": "Dim content behind expanded navigation"
+      }
+    ],
+    "motion": [
+      {
+        "name": "button",
+        "value": "background 120ms, color 120ms, border-color 120ms",
+        "purpose": "Button interactions"
+      },
+      {
+        "name": "row",
+        "value": "background .14s",
+        "purpose": "Hover on links in panels"
+      },
+      {
+        "name": "dialog",
+        "value": "reveal .19s cubic-bezier(.2,.8,.25,1)",
+        "purpose": "Open from 6px below at 88% opacity"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "1110px"
+      },
+      {
+        "name": "drawer",
+        "value": "920px"
+      },
+      {
+        "name": "stacked",
+        "value": "740px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Use for the main action on a page or in a dialog.",
+      "html": "<button type=\"button\" class=\"ds-primary\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14M5 12h14\"/></svg>Connect project</button>",
+      "css": ".ds-primary{display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;font:600 13.8px/1.35 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;padding:10px 16px;min-height:38px;border-radius:7px;border:1px solid var(--accent, #1148c4);background:var(--accent, #1148c4);color:white;transition:background 120ms,color 120ms,border-color 120ms}.ds-primary:hover{background:#103ba0;border-color:#adb3ab}.ds-primary:active{background:#122f78}.ds-primary:focus-visible{outline:3px solid #406edb;outline-offset:3px}@media(prefers-reduced-motion:reduce){.ds-primary{transition:none}}"
+    },
+    {
+      "name": "Secondary action",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Use for a neighboring action such as Cancel.",
+      "html": "<button type=\"button\" class=\"ds-secondary\">Cancel</button>",
+      "css": ".ds-secondary{display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;font:550 13.8px/1.35 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;padding:8px 12px;min-height:38px;border-radius:7px;border:1px solid #d4d8d1;background:white;color:var(--ink, #191d27);transition:background 120ms,color 120ms,border-color 120ms}.ds-secondary:hover{background:var(--soft, #e8efff);border-color:#adb3ab}.ds-secondary:active{background:#e4e7e2}.ds-secondary:focus-visible{outline:3px solid #406edb;outline-offset:3px}@media(prefers-reduced-motion:reduce){.ds-secondary{transition:none}}"
+    },
+    {
+      "name": "Compact action",
+      "kind": "button",
+      "refersTo": "button-small",
+      "description": "Use for queue controls.",
+      "html": "<button type=\"button\" class=\"ds-small\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 5v14M16 5v14\"/></svg>Pause</button>",
+      "css": ".ds-small{display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;font:550 12.9px/1.35 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;padding:6px 10px;min-height:32px;border-radius:7px;border:1px solid #d4d8d1;background:white;color:var(--ink, #191d27);transition:background 120ms,color 120ms,border-color 120ms}.ds-small:hover{background:var(--soft, #e8efff);border-color:#adb3ab}.ds-small:active{background:#e4e7e2}.ds-small:focus-visible{outline:3px solid #406edb;outline-offset:3px}@media(prefers-reduced-motion:reduce){.ds-small{transition:none}}"
+    },
+    {
+      "name": "Plain action",
+      "kind": "button",
+      "refersTo": "button-plain",
+      "description": "Use for utilities in the top bar.",
+      "html": "<button type=\"button\" class=\"ds-plain\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6\"/></svg>Search</button>",
+      "css": ".ds-plain{display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;font:550 13.8px/1.35 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;padding:6px;min-height:32px;border-radius:7px;border:0;background:transparent;color:var(--muted, #5e6470);transition:background 120ms,color 120ms,border-color 120ms}.ds-plain:hover{background:#ebeee9;color:var(--ink, #191d27)}.ds-plain:active{background:#ebeee9}.ds-plain:focus-visible{outline:3px solid #406edb;outline-offset:3px}@media(prefers-reduced-motion:reduce){.ds-plain{transition:none}}"
+    },
+    {
+      "name": "Text field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Stack the label above a full-width field.",
+      "html": "<label class=\"ds-field\">Title<input required placeholder=\"What would you like to change?\"></label>",
+      "css": ".ds-field{display:grid;gap:7px;font:550 13.65px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;color:var(--ink, #191d27)}.ds-field input{min-width:0;min-height:38px;box-sizing:border-box;padding:8px 12px;border-radius:7px;border:1px solid #d4d8d1;background:white;color:inherit;caret-color:var(--accent, #1148c4);font:400 14.25px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif}.ds-field input::placeholder{color:#717571}.ds-field input:focus-visible{outline:3px solid #406edb;outline-offset:3px}"
+    },
+    {
+      "name": "Project navigation",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "Keep the current destination visible on the ivory sidebar.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#desk\" aria-current=\"page\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 4h7v7H3zM14 4h7v4h-7zM3 15h7v5H3zM14 12h7v8h-7z\"/></svg>Decisions<small>3</small></a><a href=\"#work\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1\"/></svg>All work</a></nav>",
+      "css": ".ds-nav{box-sizing:border-box;display:grid;gap:4px;width:207px;max-width:100%;padding:10px 15px;background:var(--rail, #fdfcf8);font:500 14.4px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;font-variant-numeric:tabular-nums}.ds-nav a{display:flex;gap:13px;align-items:center;color:#374150;padding:11px 13px;border-radius:7px;text-decoration:none}.ds-nav a[aria-current]{background:#e8efff;color:#1148c4;font-weight:650}.ds-nav a[aria-current] svg{color:inherit}.ds-nav a:hover{background:#edf0f3;color:#191d27}.ds-nav a:focus-visible{outline:3px solid #406edb;outline-offset:3px}.ds-nav small{font-size:12.6px;font-weight:620;margin-left:auto;border-radius:5px;background:#1148c4;color:white;min-width:23px;text-align:center}"
+    },
+    {
+      "name": "Plan status",
+      "kind": "chip",
+      "refersTo": "status-plan",
+      "description": "Use an amber icon and label for a plan awaiting approval.",
+      "html": "<span class=\"ds-plan\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 3h9l4 4v14H5V3h1Zm3 5h3m-3 4h6m-6 4h4\"/></svg>Approve plan</span>",
+      "css": ".ds-plan{display:inline-flex;align-items:center;gap:6px;font:620 12.9px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;color:var(--amber, #91510a)}"
+    },
+    {
+      "name": "Decision row",
+      "kind": "card",
+      "refersTo": "decision-panel",
+      "description": "Group related decisions in a shared white panel.",
+      "html": "<div class=\"ds-decisions\"><a href=\"#item/1\"><span class=\"ds-meta\"><span><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 8v13m0-13a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 8 12 2 12 8m3 3a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z\"/></svg>Review merge</span>#1 · Bug<time>6m ago</time></span><strong>Use UTC for daily entries<svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m9 6 6 6-6 6\"/></svg></strong>Local check passed · Both reviews approved</a></div>",
+      "css": ".ds-decisions{border:1px solid var(--line, #dcdedc);border-radius:13px;background:white;font:400 13.95px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;font-variant-numeric:tabular-nums}.ds-decisions a{display:block;padding:19px 23px 20px;text-decoration:none;color:var(--muted, #5e6470);border-radius:inherit;transition:background .14s}.ds-decisions a:hover{background:#f6f7f4}.ds-decisions a:focus-visible{outline:3px solid #406edb;outline-offset:3px}.ds-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12.6px}.ds-meta span{display:inline-flex;align-items:center;gap:6px;font:620 12.9px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;color:var(--green, #19724c)}.ds-meta time{margin-left:auto}.ds-decisions strong{display:flex;justify-content:space-between;gap:14px;align-items:center;color:var(--ink, #191d27);font-weight:620;font-size:17.1px;letter-spacing:-.016em;margin:7px 0 3px}.ds-decisions strong svg{color:#828780;flex:none}.ds-decisions a:hover strong svg{color:var(--accent, #1148c4)}@media(prefers-reduced-motion:reduce){.ds-decisions a{transition:none}}"
+    },
+    {
+      "name": "Run stages",
+      "kind": "custom",
+      "refersTo": "run-stages",
+      "description": "Show the current step among completed and pending stages.",
+      "html": "<ol class=\"ds-stages\"><li class=\"ds-done\"><i><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m5 12 4 4L19 6\"/></svg></i>Plan</li><li class=\"ds-done\"><i><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m5 12 4 4L19 6\"/></svg></i>Implementation</li><li class=\"ds-done\"><i><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m5 12 4 4L19 6\"/></svg></i>Local checks</li><li aria-current=\"step\"><i></i>Independent reviews</li><li><i></i>Your merge</li></ol>",
+      "css": ".ds-stages{margin:0;list-style:none;background:white;padding:0 22px 17px;font:400 13.5px/1.5 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;color:var(--muted, #5e6470)}.ds-stages li{display:flex;align-items:center;gap:11px;min-height:35px;position:relative}.ds-stages li+li:before{content:\"\";position:absolute;left:8px;bottom:calc(50% + 8px);width:1px;height:19px;background:#d3d8d3}.ds-stages .ds-done+li:before{background:#92c5aa}.ds-stages i{display:grid;place-items:center;box-sizing:border-box;width:17px;height:17px;border-radius:50%;border:1px solid #c9cec7;background:white}.ds-stages .ds-done i{border:none;color:var(--green, #19724c);background:#daefe4}.ds-stages [aria-current]{font-weight:620;color:var(--ink, #191d27)}.ds-stages [aria-current] i{border:4px solid #ffe1d5;background:var(--accent, #1148c4)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Follow one request from planning to evidence",
+    "overview": "The board puts decisions beside ongoing work, backlog and shipped requests. Follow an agent conversation into the patch, exact test and recorded result. Routes and Timeline keep the ticket selected when moving between activity views.",
+    "keyCharacteristics": [
+      "Aligned counts and times",
+      "One shared border around related rows",
+      "Connected stages with a single current marker"
+    ],
+    "rules": [
+      {
+        "name": "The Status Rule",
+        "body": "Give each work state a written label. Pair it with an icon in lists so color is a second cue.",
+        "section": "colors"
+      },
+      {
+        "name": "The Shared Edge Rule",
+        "body": "Divide adjacent decisions with a fine line inside one flat panel.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep the Sample label beside the project name, including on narrow screens.",
+      "Do show the commit range and local check result alongside review evidence."
+    ],
+    "donts": [
+      "Don't show a missing check as complete.",
+      "Don't use the primary merge action to mark a change understood."
+    ]
+  }
+}

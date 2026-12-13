@@ -1,38 +1,59 @@
-# Human-at-the-Top
+# Human at the Top
 
-`hatt` is a local, read-only CLI for catching up on committed changes in a Git checkout. It writes an offline HTML brief for a revision range, records which parts you understood and which questions are still open, and on the next run shows only what changed since your checkpoint.
+HATT is a desktop app for managing coding agents across local Git projects. One board shows what’s running, which decisions need your input and which changes are ready to merge.
 
-Early work: commands and stored state will change.
+You approve the plan and assign work to Claude Code, Codex or a custom agent. HATT keeps each change in a separate Git clone. Two agents review the same commit independently, and you decide whether to merge it.
 
-## Build and test
+**Availability** · The current development build runs on Windows 11. Support for other desktop platforms is planned.
 
-```sh
-cargo build --locked
-cargo fmt --check
-cargo test --locked --offline
+[Getting started](#getting-started) · [User guide](docs/guide.md) · [Data and permissions](#data-and-permissions)
+
+## Features
+
+<!-- feature-index:start -->
+
+| Area | What you can do |
+| --- | --- |
+| [Projects and planning](docs/guide.md#projects-and-planning) | Track work across repositories, define acceptance criteria and approve plans. |
+| [Agents and permissions](docs/guide.md#agents-and-permissions) | Choose providers and roles, restrict file and tool access and set spending limits. |
+| [Checks and review](docs/guide.md#checks-and-review) | Inspect check results, compare independent reviews and request changes on specific lines. |
+| [Merging and playtests](docs/guide.md#merging-and-playtests) | Approve a local merge, record manual test results and open follow-up requests. |
+| [Catch Up](docs/guide.md#catch-up) | Trace a commit to the original request, review decisions and outstanding questions. |
+| [Usage and results](docs/guide.md#usage-and-results) | Compare agent outcomes, review session costs and track subscription limits. |
+
+<details>
+<summary>Browse 21 guide topics</summary>
+
+- **Projects and planning** · [Connect a project](docs/guide.md#connect-a-project) · [Work board](docs/guide.md#work-board) · [Run a request](docs/guide.md#run-a-request) · [Project queues](docs/guide.md#project-queues)
+- **Agents and permissions** · [Assign agents](docs/guide.md#assign-agents) · [Model selection](docs/guide.md#model-selection) · [Claude Code and Codex sessions](docs/guide.md#claude-code-and-codex-sessions) · [Run controls](docs/guide.md#run-controls) · [Custom agents](docs/guide.md#custom-agents)
+- **Checks and review** · [Project checks](docs/guide.md#project-checks) · [Notes and revisions](docs/guide.md#notes-and-revisions) · [Review and recovery](docs/guide.md#review-and-recovery) · [Interrupted reviews](docs/guide.md#interrupted-reviews)
+- **Merging and playtests** · [Merge locally](docs/guide.md#merge-locally) · [Record a playtest](docs/guide.md#record-a-playtest)
+- **Catch Up** · [Inspect a merged change](docs/guide.md#inspect-a-merged-change) · [Compare revisions](docs/guide.md#compare-revisions) · [Questions and reading progress](docs/guide.md#questions-and-reading-progress)
+- **Usage and results** · [Run log](docs/guide.md#run-log) · [Learn from results](docs/guide.md#learn-from-results) · [Monitor subscriptions](docs/guide.md#monitor-subscriptions)
+
+</details>
+
+<!-- feature-index:end -->
+
+## Getting started
+
+Check the [Windows build requirements](docs/guide.md#setup-and-updates), then run this command from the repository root. The first launch builds the desktop app.
+
+```powershell
+npm start
 ```
 
-Needs Rust 1.100.1 (pinned in `rust-toolchain.toml`), Git 2.31 or newer, and a C compiler for the bundled SQLite.
+1. Choose **Connect project** and select a trusted local Git repository with at least one commit.
+2. Set up your providers in **Agents → Connections**. HATT uses a separate Codex login and your existing Claude Code login.
+3. In **Project defaults**, assign agents to roles and set a check for each patch, such as `["node","--test"]`.
+4. Choose **New request**, describe the change and review the plan before approving it.
 
-## Use
+## Data and permissions
 
-```text
-hatt catch-up --repo PATH --base REV --head REV [--draft FILE] [--out FILE]
-hatt catch-up --repo PATH --head REV
-hatt mark --brief ID --group ID --understood [--accept-limits]
-hatt question add --brief ID --group ID --text TEXT [--anchor SIDE:PATH:START-END]
-hatt question resolve --id ID --note TEXT
-hatt status --repo PATH
-hatt export --repo PATH --out FILE
-```
+You control which files and tools each agent can use. HATT stores project history, prompts and tool output in `~/.hatt-desk` by default. Agent requests can send code, notes and prompts to your chosen providers. Usage charges may apply.
 
-State is kept in your user data directory (or `--state-dir`), never in the checkout. To try it on an invented repository, run `cargo run --locked --example demo -- DIR`.
+Merges require your approval and fast-forward the local branch. HATT never pushes to a remote. [Read about data storage and access](docs/guide.md#data-and-trust).
 
-## Limits
+## Project
 
-- Only committed changes are read; the working tree is ignored, and no tests are run.
-- A brief reads up to 50 changed paths or 1 MiB of patch text. Past that it is partial and cannot move the checkpoint.
-
-## License
-
-GPL-3.0. See [LICENSE](LICENSE).
+[Support](SUPPORT.md) · [Contributing](CONTRIBUTING.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [GPL-3.0-only](LICENSE)

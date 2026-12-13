@@ -1,1 +1,16 @@
 /target
+/desktop/target
+/desktop/gen
+/.impeccable/review/
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Local HATT state and diagnostic output
+.hatt-desk/
+*.sqlite
+*.sqlite-*
+*.log

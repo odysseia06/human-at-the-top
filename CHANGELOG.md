@@ -1,0 +1,20 @@
+# Changelog
+
+## Unreleased
+
+### Desktop app
+
+- Manage requests across local Git projects from a shared board. The queue stays active when the window closes to the system tray.
+- Assign implementation and review to Claude Code, Codex or a custom agent. Set project-specific file permissions, tool access and usage limits.
+- Inspect model choices and subscription usage. Refreshing the model list leaves approved runs unchanged.
+
+### Review and merge
+
+- Run a project check and two independent reviews on the same commit. Approve a local fast-forward merge after inspecting the patch.
+- Add private notes to plans and diffs, compare versions and choose which comments to include in a revision.
+- Retry an interrupted independent review once when the commit and supporting evidence still match.
+
+### After a merge
+
+- Inspect the original request, checks, review rounds and decisions from Catch Up. Record questions against committed lines and resume from a reading checkpoint.
+- Record manual playtest results and turn a failure into a follow-up request without losing earlier observations.

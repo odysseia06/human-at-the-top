@@ -1,0 +1,21 @@
+[package]
+name = "hatt-desktop"
+version = "0.1.0"
+description = "Human at the Top desktop workspace"
+license = "GPL-3.0-only"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "custom-protocol"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["sync"] }
+
+[profile.release]
+opt-level = 1
+strip = true

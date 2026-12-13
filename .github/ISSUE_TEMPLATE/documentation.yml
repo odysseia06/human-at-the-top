@@ -1,0 +1,17 @@
+name: Documentation correction
+description: Report a missing step, broken link or inaccurate description.
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Page and heading
+      description: Link to the public page or name the file and section.
+    validations:
+      required: true
+  - type: textarea
+    id: correction
+    attributes:
+      label: What needs to change?
+      description: Describe the gap and what you observed. Include the HATT revision if relevant. Leave out private project data.
+    validations:
+      required: true

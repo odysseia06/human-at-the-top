@@ -1,0 +1,128 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const root = fileURLToPath(new URL('../', import.meta.url))
+export const windows = process.platform === 'win32'
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !/^(GIT_|CLAUDECODE$|CODEX_THREAD_ID$)/i.test(key)))
+const env = { ...cleanEnv, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1',
+  GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', GH_PROMPT_DISABLED: '1', NO_COLOR: '1' }
+
+export function requireThat(condition, message) {
+  if (!condition) throw new Error(message)
+}
+export function string(value, max = 8000, optional = false) {
+  requireThat(typeof value === 'string' && !value.includes('\0') &&
+    (optional || value.trim()) && value.length <= max, `Expected ${optional ? 'up to' : '1 to'} ${max} characters.`)
+  return value.trim()
+}
+
+export function executable(name) {
+  if (path.isAbsolute(name)) return name
+  requireThat(/^[\w.-]+$/.test(name), 'Enter an executable on PATH or its absolute path.')
+  for (const dir of process.env.PATH.split(path.delimiter).filter(path.isAbsolute)) {
+    for (const suffix of windows ? ['.exe', '.com', ''] : ['']) {
+      const candidate = path.join(dir, name + suffix)
+      if (existsSync(candidate)) return candidate
+    }
+  }
+  throw new Error(`Cannot find ${name} on PATH. Check the installation and restart the app.`)
+}
+
+// No command line interpolation. Prompt text always goes through stdin.
+export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2 ** 21, clip = false, captureFailure = false, onLine, onEvent, environment = env } = {}) {
+  signal?.throwIfAborted()
+  const binary = executable(file)
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { cwd, env:environment, windowsHide: true, detached: !windows })
+    let stopped, size = 0
+    const stdout = [], stderr = []
+    function stop(message) {
+      if (stopped) return
+      stopped = message
+      if (!child.pid) return
+      if (windows) {
+        spawnSync(path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'),
+          ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 7000 })
+      } else {
+        try { process.kill(-child.pid, 'SIGKILL') } catch { child.kill('SIGKILL') }
+      }
+    }
+    const cancel = () => stop('Cancelled by operator.')
+    const timer = setTimeout(() => stop(`Timed out after ${seconds}s.`), seconds * 1000)
+    signal?.addEventListener('abort', cancel, { once: true })
+    function collect(chunks, chunk) {
+      const remaining = max - size
+      size += chunk.length
+      if (remaining > 0) chunks.push(chunk.subarray(0, remaining))
+      if (!clip && size > max) stop('Output too large. Narrow the range or reduce output.')
+    }
+    child.stdout.on('data', chunk => collect(stdout, Buffer.from(chunk)))
+    child.stderr.on('data', chunk => collect(stderr, chunk))
+    child.stdin.on('error', () => {})
+    if(onLine || onEvent) {
+      let pending=''
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data',chunk=>{
+        pending+=chunk
+        const lines=pending.split('\n')
+        pending=lines.pop()
+        for(const line of lines) {
+          if(stopped)break
+          try { (onEvent||onLine)(line,child.stdin) } catch(error) { stop(error.message) }
+        }
+      })
+      child.stdout.on('end',()=>{
+        if(onEvent && pending.trim() && !stopped)try {onEvent(pending)} catch(error) {stop(error.message)}
+      })
+      if(onLine)child.stdin.write(input)
+      else child.stdin.end(input)
+    } else child.stdin.end(input)
+    child.on('error', error => { stopped = error.message })
+    child.on('close', code => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
+      const output = Buffer.concat(stdout).toString('utf8')
+      const diagnostic = Buffer.concat(stderr).toString('utf8')
+      if (stopped || code !== 0) {
+        const error=new Error(stopped || (diagnostic + '\n' + output).trim().slice(-5000) || `${file} exited ${code}`)
+        if(captureFailure) error.stdout=output
+        reject(error)
+      } else resolve(output + (size > max ? '\n[output truncated]' : ''))
+    })
+  })
+}
+
+export function git(dir, args, options) {
+  return run(dir, 'git', ['-c', 'core.hooksPath=' + path.join(root, 'target', 'disabled-hooks'),
+    '-c', 'core.fsmonitor=false', '-c', 'commit.gpgSign=false', '-c', 'log.showSignature=false',
+    '--no-pager', ...args], options).then(out => out.trimEnd())
+}
+export async function checkout(input) {
+  const dir = realpathSync(string(input, 2048))
+  return realpathSync(await git(dir, ['rev-parse', '--show-toplevel']))
+}
+export function revision(dir, ref = 'HEAD') {
+  return git(dir, ['rev-parse', '--verify', '--end-of-options', string(ref, 256) + '^{commit}'])
+}
+export async function branch(dir) {
+  return git(dir, ['symbolic-ref', '--short', 'HEAD'])
+}
+export async function changes(dir, base, head, max = 90000) {
+  return git(dir, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--stat', '-p',
+    base, head, '--'], { max, clip: true })
+}
+export async function clone(source, dir, base, signal) {
+  await git(source, ['clone', '--quiet', '--no-local', '--no-checkout', '--', source, dir],
+    { signal, seconds: 300 })
+  await git(dir, ['remote', 'remove', 'origin'], { signal })
+  await git(dir, ['checkout', '--quiet', '--detach', base], { signal })
+}
+export async function commit(dir, title, demo) {
+  await git(dir, ['add', '-A', '--', '.'])
+  await git(dir, [...(demo ? ['-c','user.name=Daybook','-c','user.email=sample@example.invalid'] : []),
+    'commit', '-q', '-m', title])
+  return revision(dir)
+}

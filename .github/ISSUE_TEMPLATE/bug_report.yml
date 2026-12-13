@@ -1,0 +1,51 @@
+name: Bug report
+description: Report unexpected behavior in HATT.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. For unexpected access, disclosure or an unauthorized action, read the [security policy](https://github.com/odysseia06/human-at-the-top/security/policy) first.
+        Remove private paths, prompts, code and account details from all examples and screenshots.
+  - type: input
+    id: version
+    attributes:
+      label: HATT build and operating system
+      description: For a source build, include the output of `git rev-parse --short HEAD` and your OS version.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Setup or startup
+        - Projects and planning
+        - Agents and permissions
+        - Checks and review
+        - Merging and playtests
+        - Catch Up
+        - Usage and results
+        - Other or unsure
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a disposable repository if possible. Mention the relevant settings, agent type or check command.
+      placeholder: |
+        1. Connect a repository with one commit.
+        2. Open ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include a short, redacted error message if useful. Leave out full logs and databases.
+    validations:
+      required: true
