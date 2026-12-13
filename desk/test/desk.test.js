@@ -1,8 +1,9 @@
 import test from 'node:test'
+import {requiresMxc} from './mxc.js'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import os from 'node:os'
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, realpathSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Desk } from '../desk.js'
 import { invocation, decode, verdict, invoke, toolBatch } from '../agents.js'
@@ -212,7 +213,7 @@ test('missing HATT login blocks approval and usage without importing credentials
   assert.equal((await w.call('view')).isolation.codex,true)
 })
 
-test('Windows sandbox restricts reads, writes, environment and loopback in offline commands',async t=>{
+test('Windows sandbox restricts reads, writes, environment and loopback in offline commands',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   assert.deepEqual(await w.call('sandboxProbe'),{checked:true})
   const home=w.desk.home,dir=path.join(home,'work')
@@ -239,7 +240,7 @@ test('Windows sandbox restricts reads, writes, environment and loopback in offli
   }finally{delete process.env.HATT_TEST_SECRET}
 })
 
-test('native sessions run once per agent with isolated files, real tool streams and independent review',async t=>{
+test('native sessions run once per agent with isolated files, real tool streams and independent review',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const policy=profile(w,'planner')
   policy.codexShell='sandbox'
@@ -421,7 +422,7 @@ async function scripted(w,source) {
   return w.call('library',{key:'connections',version:w.desk.state.library.version,record:{
     name:'Test model',tool:'custom',program:process.execPath,args:[program],format:'json',model:'test',effort:'medium',inputRate:2,outputRate:10}})
 }
-test('a text-only CLI can inspect, edit and ship to review through the broker without direct checkout access',async t=>{
+test('a text-only CLI can inspect, edit and ship to review through the broker without direct checkout access',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
     else if(input.includes('Tool results 2'))respond('Changed file')
@@ -456,7 +457,7 @@ test('only a complete tool request can follow an empty harness placeholder',()=>
     '{"hatt":[','{"hatt":null}','{"hatt":[]}','{"hatt":[{"op":"list"},{}]}'
   ]) assert.throws(()=>toolBatch(invalid),/tool request/)
 })
-test('a wrapped edit goes through normal permissions and the configured check',async t=>{
+test('a wrapped edit goes through normal permissions and the configured check',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const wrapped=placeholder+JSON.stringify({hatt:[{op:'create',path:'new.txt',text:'OK'}],tests:[['not-configured']]})
   const id=await scripted(w,`if(input.includes('Independently assess'))respond(${JSON.stringify(ok)})
@@ -476,7 +477,7 @@ test('a wrapped edit goes through normal permissions and the configured check',a
   assert.match((await w.call('spawns'))[0].error,/Read-only task/)
   assert.equal(existsSync(path.join(w.p.path,'new.txt')),false)
 })
-test('the worker can shorten an oversized batch once without applying partial edits',async t=>{
+test('the worker can shorten an oversized batch once without applying partial edits',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const reads=Array(13).fill({op:'list'})
   const create={op:'create',path:'result.txt',text:'only once'}
@@ -499,7 +500,7 @@ test('the worker can shorten an oversized batch once without applying partial ed
   assert.equal(worker.tools.filter(t=>t.decision==='rejected').length,1)
   assert.equal(readFileSync(path.join(w.item.run.dir,'result.txt'),'utf8'),'only once')
 })
-test('oversized batches stop after one correction, or immediately with no budget',async t=>{
+test('oversized batches stop after one correction, or immediately with no budget',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const id=await scripted(w,"respond({hatt:[{op:'list'},{op:'list'}]})")
   for(const calls of [1,0]) {
@@ -514,7 +515,7 @@ test('oversized batches stop after one correction, or immediately with no budget
     assert.equal(run.turns,calls+1)
   }
 })
-test('tool budgets and read-only scope fail closed against malformed model requests',async t=>{
+test('tool budgets and read-only scope fail closed against malformed model requests',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const id=await scripted(w,`respond({hatt:[{op:'read',path:'daybook.mjs'}]})`)
   const policy=profile(w,'reader')
@@ -620,7 +621,8 @@ test('real offline Docker runs a scoped Daybook check and MCP tool without crede
 })
 
 function temp(t) {
-  const home=mkdtempSync(path.join(os.tmpdir(),'hatt-test-'))
+  // Windows can supply a short name or different casing for the temp directory.
+  const home=realpathSync.native(mkdtempSync(path.join(os.tmpdir(),'hatt-test-')))
   t.cleanups=[]
   t.after(()=>{
     for (const close of t.cleanups.reverse()) close()
@@ -787,7 +789,7 @@ test('an interrupted repair carries the reconciled advice only to the next worke
   assert.doesNotMatch(calls.at(-3).prompt,/actual formatter/)
   assert.notEqual(calls.at(-3).name,calls[0].name)
 })
-test('a disputed claim rechecks only the configured command and a passing check cannot waive a rejection',async t=>{
+test('a disputed claim rechecks only the configured command and a passing check cannot waive a rejection',requiresMxc,async t=>{
   const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(args.role==='planner'?ok:{...ok,verdict:'changes',findings:[finding('dispute')]}))
   await w.call('settings',{config:{...w.p.config,check:[process.execPath,'-e',"console.log('approved check')"]}})
   await w.edit();await w.approve();await settled(w.desk)
@@ -839,7 +841,7 @@ function worker({dir}) {
   return {text:'Patched'}
 }
 
-test('scripted first run, checked draft, question continuity, exact-head approval and local fast-forward',async t=>{
+test('scripted first run, checked draft, question continuity, exact-head approval and local fast-forward',requiresMxc,async t=>{
   const home=temp(t)
   const desk=new Desk(home)
   t.cleanups.push(()=>desk.db.close())
@@ -934,7 +936,7 @@ test('repeated findings stop before a second automatic repair and block the next
   assert.equal(workers,2)
   assert.equal(w.item.run.round,1)
 })
-test('failed required check blocks readiness and repairs stop at two rounds',async t=>{
+test('failed required check blocks readiness and repairs stop at two rounds',requiresMxc,async t=>{
   const w=await workspace(t,async args=>{
     if(args.phase==='work')return worker(args)
     return answer(args.phase==='review'?ok:{decision:'fix',reason:'Failed test',instructions:'Correct the patch.'})
@@ -1158,7 +1160,7 @@ test('two slices launch sequentially, drain holds the next wave and cancellation
   assert.equal(await git(w.p.path,['status','--porcelain']),'')
 })
 
-test('reusable types and a real custom CLI receive prompt, flags and report input, output, timing and feedback', async t=>{
+test('reusable types and a real custom CLI receive prompt, flags and report input, output, timing and feedback',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const program=path.join(w.desk.home,'adapter.cjs')
   writeFileSync(program,`const input=require('node:fs').readFileSync(0,'utf8')

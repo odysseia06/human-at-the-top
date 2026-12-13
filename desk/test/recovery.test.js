@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from '
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import {requiresMxc} from './mxc.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Desk } from '../desk.js'
 import { git, revision } from '../process.js'
@@ -78,7 +79,7 @@ async function fixture(t,{check=[process.execPath,'-e',"console.log('Exact fixtu
     finishStale(){oldFinish({id:failedId,status:'completed',value:{...productDecision,role:'reviewer',head:item().run.head,spawnId:failedId}})} }
 }
 
-test('one retry survives restart and reuses the same check and first verdict',async t=>{
+test('one retry survives restart and reuses the same check and first verdict',requiresMxc,async t=>{
   const w=await fixture(t,{checkLimit:25000})
   const original=w.item().run
   assert.equal(w.item().status,'blocked',w.item().error)
@@ -127,7 +128,7 @@ test('one retry survives restart and reuses the same check and first verdict',as
   assert.equal(w.calls.length,4)
 })
 
-test('closing a queued retry or revision leaves a subsequent approval free of prior instructions',async t=>{
+test('closing a queued retry or revision leaves a subsequent approval free of prior instructions',requiresMxc,async t=>{
   const w=await fixture(t)
   await w.call('mode',{mode:'paused'})
   const {token}=w.eligibility()
@@ -155,7 +156,7 @@ test('closing a queued retry or revision leaves a subsequent approval free of pr
   assert.equal(w.item().run,null)
 })
 
-test('late and duplicate completion cannot replace the new verdict',async t=>{
+test('late and duplicate completion cannot replace the new verdict',requiresMxc,async t=>{
   const w=await fixture(t)
   const {token}=w.eligibility()
   await w.call('retryReview',{token})
@@ -169,7 +170,7 @@ test('late and duplicate completion cannot replace the new verdict',async t=>{
   assert.equal(w.calls.length,4)
 })
 
-test('retry classifies a valid first objection and never replaces a valid second objection',async t=>{
+test('retry classifies a valid first objection and never replaces a valid second objection',requiresMxc,async t=>{
   await t.test('preserved first objection',async t=>{
     const w=await fixture(t,{first:productDecision})
     const {token}=w.eligibility()
@@ -189,7 +190,7 @@ test('retry classifies a valid first objection and never replaces a valid second
   })
 })
 
-test('retry revalidates the token, both checkouts, scope, approved inputs and pending work',async t=>{
+test('retry revalidates the token, both checkouts, scope, approved inputs and pending work',requiresMxc,async t=>{
   const w=await fixture(t)
   const {token}=w.eligibility()
   assert.ok(token,w.item().error)
@@ -227,7 +228,7 @@ test('retry revalidates the token, both checkouts, scope, approved inputs and pe
   assert.equal(w.item().run.reviewRounds[0].retry,undefined)
 })
 
-test('a previously claimed retry rechecks Git before dispatch and never spends on a moved base',async t=>{
+test('a previously claimed retry rechecks Git before dispatch and never spends on a moved base',requiresMxc,async t=>{
   const w=await fixture(t)
   const {token}=w.eligibility()
   await w.call('mode',{mode:'paused'})
@@ -241,7 +242,7 @@ test('a previously claimed retry rechecks Git before dispatch and never spends o
   assert.equal(w.calls.length,3)
 })
 
-test('a transient dispatch refusal requires a fresh owner action before it can spend',async t=>{
+test('a transient dispatch refusal requires a fresh owner action before it can spend',requiresMxc,async t=>{
   const w=await fixture(t)
   const {token}=w.eligibility()
   await w.call('mode',{mode:'paused'})
@@ -281,7 +282,7 @@ test('missing, failed and over-budget evidence never offers a retry',async t=>{
     [{checkLimit:25000,failedUsage:null},/usage was not reported/],
     [{checkLimit:25000,failedUsage:{input_tokens:25000,output_tokens:1}},/limit reached/]
   ]
-  for(const [scenario,reason] of scenarios)await t.test(String(reason),async t=>{
+  for(const [scenario,reason] of scenarios)await t.test(String(reason),scenario.check?.length===0 ? {} : requiresMxc,async t=>{
     const w=await fixture(t,scenario)
     assert.equal(w.calls.length,3,w.item().error)
     assert.equal(w.eligibility().token,undefined)
@@ -292,7 +293,7 @@ test('missing, failed and over-budget evidence never offers a retry',async t=>{
   })
 })
 
-test('a second interruption consumes the one retry permanently',async t=>{
+test('a second interruption consumes the one retry permanently',requiresMxc,async t=>{
   const w=await fixture(t,{failAgain:true})
   const {token}=w.eligibility()
   await w.call('retryReview',{token})
@@ -305,7 +306,7 @@ test('a second interruption consumes the one retry permanently',async t=>{
   assert.equal(w.calls.length,4)
 })
 
-test('restart leaves an unconfirmed running independent session paused',async t=>{
+test('restart leaves an unconfirmed running independent session paused',requiresMxc,async t=>{
   const w=await fixture(t)
   const {token}=w.eligibility()
   w.item().run.reviewRounds[0].attempts.reviewer[0].status='running'

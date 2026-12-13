@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {requiresMxc} from './mxc.js'
 import assert from 'node:assert/strict'
 import {appendFileSync,mkdtempDisposableSync} from 'node:fs'
 import os from 'node:os'
@@ -9,7 +10,7 @@ import {setupSample} from '../sample.js'
 import {revision} from '../process.js'
 import {shipmentCoverage} from '../shipment.js'
 
-test('owner handoff withdraws approval and preserves both rounds on the shipped slice', async t=>{
+test('owner handoff withdraws approval and preserves both rounds on the shipped slice',requiresMxc,async t=>{
   const home=mkdtempDisposableSync(path.join(os.tmpdir(),'hatt-owner-'))
   const state=path.join(home.path,'state')
   const repo=path.join(home.path,'fixture')
