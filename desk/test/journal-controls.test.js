@@ -12,18 +12,18 @@ const library={version:1,types:[worker,handoff,planner,reviewer,reader]}
 
 function profiles() {
   const policies=Object.fromEntries(library.types.map(t=>[t.id,defaultsFor(t.role)]))
-  delete policies.worker.context.continuity
+  policies.worker.context.continuity='off'
   policies.handoff.context.continuity='request'
   return policies
 }
 
-test('continuity defaults to off for every role and for legacy profiles',()=>{
-  const config={profiles:profiles()}, legacy=config.profiles.worker
-  for(const type of library.types) assert.equal(defaultsFor(type.role).context.continuity,'off')
-  assert.equal(policyFor(worker.role,legacy).context.continuity,'off')
+test('continuity defaults to this session and preserves an explicit opt-out',()=>{
+  const config={profiles:profiles()}, explicit=config.profiles.worker
+  for(const type of library.types) assert.equal(defaultsFor(type.role).context.continuity,'session')
+  assert.equal(policyFor(worker.role,explicit).context.continuity,'off')
   assert.equal(defaultsByType(config,library).worker.context.continuity,'off')
   assert.equal(resolvePolicy(config,library,worker).context.continuity,'off')
-  assert.equal(Object.hasOwn(legacy.context,'continuity'),false)
+  assert.equal(explicit.context.continuity,'off')
 })
 
 test('continuity validation allows session journals for any role and handoffs only for implementers',()=>{
@@ -48,7 +48,7 @@ test('handoffs follow the context override and preserve reply mode, permissions 
   assert.equal(defaultsByType(config,library).handoff.context.continuity,'request')
   const resolved=resolvePolicy(config,library,worker,{context:handoff.id})
   assert.equal(resolved.context.continuity,'request')
-  assert.equal(resolved.context.resultMode,'inline')
+  assert.equal(resolved.context.resultMode,'focused')
   assert.deepEqual(resolved.access,policies.worker.access)
   assert.deepEqual(resolved.budget,policies.worker.budget)
   assert.equal(resolvePolicy(config,library,worker,{permissions:handoff.id}).context.continuity,'off')
@@ -97,7 +97,7 @@ test('the context editor saves continuity and confirmation reflects the chosen c
 
   const confirmation=control.selectParts(worker.role,worker.id,'spawn',{context:handoff.id})
   assert.match(confirmation,/Session continuity · Implementation handoff/)
-  assert.match(confirmation,/Large tool replies · Inline/)
+  assert.match(confirmation,/Large tool replies · Focused replies/)
   assert.match(control.selectParts(worker.role,worker.id,'spawn',{permissions:handoff.id}),/Session continuity · Off/)
 
   t.mock.method(globalThis,'FormData',function(entries){return entries})

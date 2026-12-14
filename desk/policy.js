@@ -6,11 +6,11 @@ export function defaultsFor(role) {
   return {
     environment:write?'clone':'native',codexShell:'off', image:baseImage,cpus:2,memory:1024,
     access:{read:'allow',edit:write?'allow':'deny',test:role==='reader'?'deny':'allow',
-      install:write?'ask':'deny',web:lead||write?'ask':'deny',spawn:lead?'allow':'deny',mcp:'deny',analyze:'deny'},
+      install:write?'ask':'deny',web:lead||write?'ask':'deny',spawn:lead?'allow':'deny',mcp:'deny',analyze:analyzePermission()},
     paths:[], exclude:[], tests:[], installs:[], urls:[], servers:[],
     context:{design:8000,code:24000,explore:40000,reserve:16000,window:128000,warn:75,compact:90,
       vision:lead?'full':'summary',architecture:lead?'full':'summary',related:lead?'open':'linked',
-      discussion:lead?'recent':'decisions',resultMode:'inline',continuity:'off',files:[]},
+      discussion:lead?'recent':'decisions',resultMode:resultMode(),continuity:continuity(role),files:[]},
     budget:{minutes:12,calls:24,input:0,output:0,tokens:0,usd:0,parallel:3,repairs:2,featureTokens:0,featureUsd:0}
   }
 }
@@ -31,13 +31,13 @@ function pick(v,options,label) {
   requireThat(options.includes(v),'Invalid '+label+'.')
   return v
 }
-function resultMode(mode='inline') {
+function resultMode(mode='focused') {
   return pick(mode,['inline','searchable','indexed','focused'],'tool reply mode')
 }
-function continuity(role,mode='off') {
+function continuity(role,mode='session') {
   return pick(mode,role==='worker'?['off','session','request']:['off','session'],'session continuity for this role')
 }
-function analyzePermission(value='deny') {
+function analyzePermission(value='ask') {
   return pick(value,['deny','ask','allow'],'analyze permission for this role')
 }
 function list(values,fn,max=30) {

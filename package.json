@@ -5,7 +5,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "start": "node desktop/start.mjs",
-    "desktop:build": "cargo build --release --locked && cargo build --release --locked --manifest-path desktop/Cargo.toml --target-dir target/desktop && node desktop/package.mjs",
+    "desktop:build": "node desktop/build.mjs",
     "web": "cargo build --locked && node desk/server.js",
     "stop": "node desk/stop.js",
     "docs:sync": "node scripts/feature-index.mjs",

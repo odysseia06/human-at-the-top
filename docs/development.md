@@ -26,9 +26,19 @@ npm test
 
 `npm test` runs the documentation checks, builds the reader offline and executes the Node test suite. To run one worker test file after building the reader, use `node --test desk/test/recovery.test.js`.
 
+`npm start` fingerprints the packaged worker sources, web assets, Rust crates, build configuration and runtime. A matching stamp and complete package skip the build. A refresh builds both locked release targets, stages the package alongside the existing one and checks the inputs again before replacing it. A running copy can prevent replacement on Windows. Quit it from the tray when idle and retry. Run `node --test desk/test/desktop-build.test.js` to check refresh and recovery with disposable packages.
+
 The optional container tests require a running Docker engine and the local image named by `baseImage` in [desk/policy.js](../desk/policy.js). Set `$env:HATT_DOCKER_TEST = '1'` in a separate PowerShell session before running `npm test` there. Otherwise these tests are skipped.
 
 For browser development, `npm run web` serves the same interface on IPv4 loopback at `http://127.0.0.1:4317`. Use `npm stop` to stop that server. Set `HATT_PORT` for both commands to change the port. Desktop and browser instances take an exclusive lock on the same workspace.
+
+## Comparing agent context settings
+
+Run `node scripts/context-benchmark.mjs` for a local comparison of Inline with continuity off, Focused replies alone and the current defaults. The script creates a temporary Git project and workspace. A scripted client replaces the provider CLI and requests evidence through the worker's MCP tools. Each task runs three times per profile in rotating order. Set `HATT_TEST_PACKAGE=target/HATT` to use the packaged modules.
+
+Add `--scripts` on a machine with Windows MXC to include aggregation. The fixture grants a single approval per attempt for its exact offline script and generated timings file. The other profiles retrieve the data with file reads or paged lookups.
+
+The report counts exact evidence checks, calls, tool reply bytes and median local elapsed time. The token estimate uses HATT's byte heuristic on the prompt, tool declarations, requests and replies, counting each once. Use `--samples` for JSON with the individual strings if you want to apply a tokenizer. The client follows known lookup strategies. These measurements exclude provider chat framing, repeated context, caching, model reasoning time and billing. They cannot predict answer quality on a real project.
 
 ## GitHub Actions
 

@@ -1,12 +1,17 @@
-import {existsSync} from 'node:fs'
-import {spawn,spawnSync} from 'node:child_process'
-import {fileURLToPath} from 'node:url'
+import { spawn } from 'node:child_process'
+import { prepareDesktopPackage } from './package.mjs'
 
-const app=fileURLToPath(new URL('../target/HATT/HATT.exe',import.meta.url))
-if(!existsSync(app)) {
-  const build=spawnSync(process.execPath,[process.env.npm_execpath,'run','desktop:build'],{stdio:'inherit'})
-  if(build.status!==0)process.exit(build.status??1)
+try {
+  if (process.platform !== 'win32') throw new Error('This packaging target requires Windows.')
+  const app = prepareDesktopPackage()
+  const child = spawn(app, [], { stdio: 'ignore', detached: true })
+  child.on('error', error => {
+    console.error(error.message)
+    process.exitCode = 1
+  })
+  child.unref()
+} catch (error) {
+  console.error(error.message)
+  if (error.cause) console.error(error.cause.message)
+  process.exitCode = 1
 }
-const child=spawn(app,[],{stdio:'ignore',detached:true})
-child.on('error',error=>{console.error(error.message);process.exitCode=1})
-child.unref()

@@ -260,15 +260,18 @@ test('native sessions run once per agent with isolated files, real tool streams 
     if(tool==='claude') {
       assert.ok(args.includes('--restricted') && args.includes('stream-json'))
       assert.equal(args.includes('Read,Glob,Grep,Write,Edit'),work)
+      const endpoint=cliUrl(args)
+      const listed=await rpc(endpoint,'tools/list')
+      const names=listed.tools.map(t=>t.name)
+      assert.deepEqual(names,['list','read','search',...(work?['remove']:[]),'process_data',
+        'inspect_result','index_file','search_results',...(work?['save_note','recall_notes']:[])])
       if(work) {
-        url=cliUrl(args)
-        const listed=await rpc(url,'tools/list')
-        assert.deepEqual(listed.tools.map(t=>t.name),['remove'])
+        url=endpoint
         const bad=await rpc(url,'tools/call',{name:'install',arguments:{index:0}})
         assert.ok(bad.isError)
         appendFileSync(path.join(dir,'daybook.mjs'),'// from CLI\n')
         events.push({type:'assistant',message:{content:[{id:'a',type:'tool_use',name:'Edit',input:{file_path:'daybook.mjs'}}]}})
-      } else assert.equal(cliUrl(args),undefined)
+      }
     } else {
       assert.ok(args.includes('shell_tool') && args.includes('read-only'))
       const endpoint=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
@@ -343,8 +346,7 @@ test('native searchable tool results page literal matches within one scoped sess
   const w=await workspace(t,invoke)
   const lines=await searchFixture(w)
   const policy=profile(w,'reader')
-  const defaultMode=policy.context.resultMode
-  assert.equal(defaultMode,'inline')
+  assert.equal(policy.context.resultMode,'focused')
   policy.exclude=[excludedSearchFile]
   policy.context.resultMode='searchable'
   policy.budget.calls=4
@@ -412,7 +414,7 @@ test('native searchable tool results page literal matches within one scoped sess
   assert.equal(last.operations,2)
   assert.equal(last.resultStats,undefined)
 
-  policy.context.resultMode=defaultMode
+  policy.context.resultMode='inline'
   const inline=await session(async (request,names)=>{
     assert.ok(!names.includes('inspect_result'))
     assert.ok(!names.includes('index_file') && !names.includes('search_results'))
@@ -641,7 +643,7 @@ test('focused Claude reads choose the task or explicit focus without granting co
   const w=await workspace(t,invoke)
   await searchFixture(w)
   const policy=profile(w,'reader')
-  policy.context.resultMode='focused'
+  policy.access.analyze='deny'
   policy.budget.calls=3
   await saveProfile(w,'reader',policy)
   w.desk.harnessProcess=async(dir,tool,args,{input})=>{
@@ -1024,7 +1026,8 @@ test('custom journal restores a decision after older history leaves the window',
   const w=await workspace(t,invoke)
   await searchFixture(w)
   const policy=profile(w,'reader')
-  Object.assign(policy.context,{continuity:'session',window:2700,reserve:450,warn:55,compact:75})
+  // Keep the large reply inline so the second turn forces the original note out of history.
+  Object.assign(policy.context,{resultMode:'inline',continuity:'session',window:2700,reserve:450,warn:55,compact:75})
   policy.budget.calls=3
   await saveProfile(w,'reader',policy)
   const id=await scripted(w,`const assert=require('node:assert/strict')

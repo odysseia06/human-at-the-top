@@ -27,7 +27,7 @@ Open `http://127.0.0.1:4317`. Connect a disposable Git repository with at least 
 
 `HATT_HOME` separates HATT’s state. It does not isolate repositories you connect or prevent use of an installed provider account. Use synthetic data and the test fixtures when a real model call is unnecessary.
 
-For desktop changes, stop the web server first. Quit an existing desktop instance from the tray when idle. Run `npm run desktop:build` and then `npm start`. The launcher reuses an existing build.
+For desktop changes, stop the web server first. Quit an existing desktop instance from the tray when idle. Run `npm start` to refresh the package if needed and launch it. Use `npm run desktop:build` for an explicit build without launching the app.
 
 ## Prepare a change
 

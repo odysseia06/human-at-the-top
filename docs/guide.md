@@ -12,14 +12,9 @@ To build from source on Windows 11, [check for MXC support](https://learn.chatgp
 
 The repository pins Rust 1.100.1 in `rust-toolchain.toml`. From the repository root, run `npm start` to build and launch HATT. The local package is unsigned and has no installer. Use **Agents → Run controls → Test sandbox** to check local file restrictions without a subscription.
 
-`npm start` reuses the existing executable. After pulling changes, choose **Quit HATT** in the tray while the app is idle, then run these commands from the repository root.
+`npm start` checks the desktop, worker, interface and reader sources before launch. It reuses the current package or rebuilds it when inputs change or packaged files are missing. If an older copy is running, choose **Quit HATT** in the tray when it is idle, then run `npm start` again. A failed build stops the launch. Use `npm run desktop:build` to rebuild without launching.
 
-```powershell
-npm run desktop:build
-npm start
-```
-
-You can also launch `target/HATT/HATT.exe`. Keep its `runtime` folder next to it. Closing the window keeps the queue running in the system tray. Click the tray icon or open HATT again to return. Background notifications announce decisions and permission requests without including project data.
+You can also launch `target/HATT/HATT.exe` directly to skip the source check. Keep its `runtime` folder next to it. Closing the window keeps the queue running in the system tray. Click the tray icon or open HATT again to return. Background notifications announce decisions and permission requests without including project data.
 
 <!-- features:start -->
 
@@ -115,8 +110,8 @@ Open **Agents → Run controls**, choose the agent type and edit **Context windo
 
 | Mode | What the agent can recover |
 | --- | --- |
-| **Off** (default) | No journal. Existing profiles keep their current behavior. |
-| **This session** | Short decisions, discoveries, file activity, failures and active result IDs from this invocation. The journal expires when the invocation ends. |
+| **Off** | No journal. |
+| **This session** (default) | Short decisions, discoveries, file activity, failures and active result IDs from this invocation. The journal expires when the invocation ends. |
 | **Implementation handoff** | The same features plus an eligible previous implementer’s notes and file activity. Only implementer types offer this setting. |
 
 For example, an implementer can record where a fallback setting is defined. A repair can use that note to find the file again. Each explicit save or lookup costs one tool call. When HATT compacts a custom CLI’s history, it can restore relevant notes within the available context budget. Native agents can request notes. If Claude Code reports compaction, HATT can include a reminder with the next successful HATT tool reply.
@@ -131,10 +126,12 @@ Open **Agents → Run controls**, select an agent type and edit **Context window
 
 | Mode | When to use it | What the agent gets |
 | --- | --- | --- |
-| **Inline** (default) | The agent needs most of the text or has very few calls. | The usual tool reply. |
+| **Inline** | The agent needs most of the text or has very few calls. | The usual tool reply. |
 | **Searchable excerpts** | The agent needs a few lines from one long report. | Opening and closing lines with an ID for exact phrase searches and paging. HATT keeps up to 128 KiB in memory and leaves replies with oversized lines inline. |
 | **Ranked search** | The agent needs to connect evidence across several replies or files. | Excerpts plus a temporary search index for this session. HATT ranks passages by relevance and returns the source, line and a short snippet. |
-| **Focused replies** | The agent needs to find a task-specific detail or compare command results. | Ranked search plus a matching passage in each eligible preview when HATT finds one. The agent can also group permitted commands. |
+| **Focused replies** (default) | The agent needs to find a task-specific detail or compare command results. | Ranked search plus a matching passage in each eligible preview when HATT finds one. The agent can also group permitted commands. |
+
+Profiles use these defaults for settings you have left unspecified. Saved choices take precedence. For short tasks, the instructions and tool descriptions can cost more context than the preview saves. Choose **Inline** and **Off** when you rarely need lookups or notes.
 
 For example, an agent investigating a failed build can add a configuration file to its index and search for the same setting across the file and captured build output. Each file added, search or page request costs one tool call. Adding a file requires an exact path in the agent’s approved scope. Files must be UTF-8 text up to 1 MiB each.
 
@@ -148,7 +145,7 @@ For example, an agent investigating a failed build can add a configuration file 
 
 Native sessions can group two to four permitted sandbox commands or approved Docker tests. HATT checks the whole list and available budget before starting. Each attempted operation costs one call and keeps its own approval rules. The first failure or denial stops the batch. Earlier successful edits in the staged workspace remain subject to import checks. Leave a spare call to inspect output. With that spare call, HATT can capture up to 256 KiB per shell command, Docker test or setup command.
 
-**Run data scripts** is a separate permission under **Agents → Run controls → Permissions**. It defaults to **Deny**. Choose **Ask me** to review the input name and exact JavaScript before each run, or **Allow** to permit scripts for that profile. The agent also needs Focused replies. For example, a script can count errors by category in a large report and print just the totals.
+**Run data scripts** is a separate permission under **Agents → Run controls → Permissions**. The default, **Ask me**, lets you review the input name and exact JavaScript before each run. Choose **Deny** to disable scripts or **Allow** to permit scripts for that profile. The agent also needs Focused replies. For example, a script can count errors by category in a large report and print just the totals.
 
 HATT passes one listed UTF-8 file or saved result of up to 1 MiB into a fresh offline Windows MXC sandbox or the selected Docker image. The script receives no project mount. Docker needs an image with a compatible Node.js runtime. An unavailable sandbox stops the operation. Scripts have 15 seconds and a 20,000-byte output limit. The script and its printed output can appear in run history. These settings do not change the scope of other tools or the required project check.
 

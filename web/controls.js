@@ -23,10 +23,7 @@ const options=x=>Object.fromEntries(x.map(t=>[t.id,t.name]))
 
 export function controls({read,esc,btn,section,field,area,select,modal,api,notice,go,refresh,warn}) {
   const types=()=>read().state.library.types
-  const get=id=>{
-    const p=read().state.policies[id]
-    return {codexShell:'off',...p,access:{analyze:'deny',...p?.access},context:{resultMode:'inline',continuity:'off',...p?.context}}
-  }
+  const get=id=>({codexShell:'off',...read().state.policies[id]})
   const chosen=()=>types().find(t=>t.id===(read().tab||read().p.config.worker.typeId)) || types()[1]
   const edit=key=>btn('control','Edit','edit','small',`data-key="${key}" aria-label="Edit ${labels[key].toLowerCase()}"`)
   const tag=v=>`<span class="tag ${{allow:'green',ask:'amber',deny:'gray'}[v]}">${choices[v]}</span>`

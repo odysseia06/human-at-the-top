@@ -10,21 +10,39 @@ const focusing={id:'focusing',name:'Focusing analyst',role:'reader'}
 const library={version:1,types:[reader,scanning,ranking,focusing]}
 
 function profiles() {
-  const legacy=defaultsFor('reader'), searchable=defaultsFor('reader'), indexed=defaultsFor('reader'), focused=defaultsFor('reader')
-  delete legacy.context.resultMode
-  delete legacy.access.analyze
+  const inline=defaultsFor('reader'), searchable=defaultsFor('reader'), indexed=defaultsFor('reader'), focused=defaultsFor('reader')
+  inline.context.resultMode='inline'
+  inline.access.analyze='deny'
   searchable.context.resultMode='searchable'
   indexed.context.resultMode='indexed'
   focused.context.resultMode='focused'
   focused.access.analyze='ask'
-  return {reader:legacy,scanning:searchable,ranking:indexed,focusing:focused}
+  return {reader:inline,scanning:searchable,ranking:indexed,focusing:focused}
 }
+
+test('new profiles and omitted options resolve to the same context and permissions',()=>{
+  for(const role of ['reader','worker','reviewer','planner']) {
+    const type={id:role,role},lib={types:[type]}
+    const fresh=defaultsFor(role)
+    assert.equal(fresh.context.resultMode,'focused')
+    assert.equal(fresh.context.continuity,'session')
+    assert.equal(fresh.access.analyze,'ask')
+    const partial=structuredClone(fresh)
+    delete partial.context.resultMode
+    delete partial.context.continuity
+    delete partial.access.analyze
+    assert.deepEqual(policyFor(role,partial),fresh)
+    for(const config of [{},{profiles:{[role]:partial}}]) {
+      assert.deepEqual(defaultsByType(config,lib)[role],fresh)
+      assert.deepEqual(resolvePolicy(config,lib,type),fresh)
+    }
+  }
+})
 
 test('tool reply mode validates strictly and follows the context profile',()=>{
   const config={profiles:profiles()}
-  const legacy=config.profiles.reader
-  assert.equal(defaultsFor('reader').context.resultMode,'inline')
-  assert.equal(policyFor('reader',legacy).context.resultMode,'inline')
+  const explicit=config.profiles.reader
+  assert.equal(policyFor('reader',explicit).context.resultMode,'inline')
   assert.equal(policyFor('reader',config.profiles.ranking).context.resultMode,'indexed')
   assert.equal(policyFor('reader',config.profiles.focusing).context.resultMode,'focused')
   assert.equal(defaultsByType(config,library).reader.context.resultMode,'inline')
@@ -37,16 +55,16 @@ test('tool reply mode validates strictly and follows the context profile',()=>{
   assert.equal(resolvePolicy(config,library,reader,{context:ranking.id}).context.resultMode,'indexed')
   assert.equal(resolvePolicy(config,library,reader,{permissions:ranking.id}).context.resultMode,'inline')
   assert.equal(resolvePolicy(config,library,reader,{context:focusing.id}).context.resultMode,'focused')
-  assert.equal(Object.hasOwn(legacy.context,'resultMode'),false)
+  assert.equal(explicit.context.resultMode,'inline')
   for(const resultMode of [null,'','Searchable',true,0,[]]) {
-    assert.throws(()=>policyFor('reader',{...legacy,context:{...legacy.context,resultMode}}),/Invalid tool reply mode/)
+    assert.throws(()=>policyFor('reader',{...explicit,context:{...explicit.context,resultMode}}),/Invalid tool reply mode/)
   }
 })
 
-test('data script permission is independent of the context mode and migrates legacy profiles to deny',()=>{
+test('data script permission is independent of the context mode and preserves explicit denial',()=>{
   const config={profiles:profiles()}
-  const legacy=config.profiles.reader
-  assert.equal(policyFor('reader',legacy).access.analyze,'deny')
+  const explicit=config.profiles.reader
+  assert.equal(policyFor('reader',explicit).access.analyze,'deny')
   assert.equal(defaultsByType(config,library).reader.access.analyze,'deny')
   assert.equal(defaultsByType(config,library).focusing.access.analyze,'ask')
   assert.equal(resolvePolicy(config,library,reader).access.analyze,'deny')
@@ -55,18 +73,18 @@ test('data script permission is independent of the context mode and migrates leg
   assert.equal(run.access.analyze,'ask')
   assert.equal(run.context.resultMode,'inline')
   assert.equal(resolvePolicy(config,library,focusing,{permissions:reader.id}).access.analyze,'deny')
-  assert.equal(Object.hasOwn(legacy.access,'analyze'),false)
+  assert.equal(explicit.access.analyze,'deny')
 
   for(const role of ['reader','planner','worker','reviewer']) {
     const policy=defaultsFor(role)
-    assert.equal(policy.access.analyze,'deny')
+    assert.equal(policy.access.analyze,'ask')
     for(const permission of ['ask','allow']) {
       policy.access.analyze=permission
       assert.equal(policyFor(role,policy).access.analyze,permission)
     }
   }
   for(const analyze of [null,'','Allow',true,0,[]]) {
-    assert.throws(()=>policyFor('reader',{...legacy,access:{...legacy.access,analyze}}),/Invalid analyze permission/)
+    assert.throws(()=>policyFor('reader',{...explicit,access:{...explicit.access,analyze}}),/Invalid analyze permission/)
   }
 })
 
@@ -81,7 +99,7 @@ function view(policies,callbacks={}) {
   })
 }
 
-test('context editor saves its selection from a legacy profile and confirmation shows the override',async t=>{
+test('context editor saves its selection from an inline profile and confirmation shows the override',async t=>{
   const policies=profiles()
   let editor
   const control=view(policies,{
