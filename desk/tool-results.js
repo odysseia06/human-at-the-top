@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {textFile} from './sandbox.js'
-import {indexTool,openResultIndex,searchTool} from './result-index.js'
+import {focusExpression,indexTool,openResultIndex,searchTool} from './result-index.js'
 
 const CAPACITY=128*1024
 const ENTRY_OVERHEAD=256
@@ -8,6 +8,7 @@ const MIN_RESULT_BYTES=3001
 const PAGE_BYTES=1536
 const PAGE_LINES=24
 const PREVIEW_BYTES=1024
+const FOCUS_PREVIEW_BYTES=1536
 const PREVIEW_LINE_BYTES=200
 const FIND_LENGTH=160
 const bytes=(text,encoding)=>Buffer.byteLength(text,encoding)
@@ -22,13 +23,13 @@ export const inspectTool={
   }}
 }
 
-function previewLine(text,tail) {
+function previewLine(text,tail,limit=PREVIEW_LINE_BYTES) {
   if(text.endsWith('\r'))text=text.slice(0,-1)
-  if(bytes(JSON.stringify(text))<=PREVIEW_LINE_BYTES)return text
+  if(bytes(JSON.stringify(text))<=limit)return text
   const characters=Array.from(text)
   if(tail)characters.reverse()
   const excerpt=[]
-  let space=PREVIEW_LINE_BYTES-bytes(JSON.stringify('…'))
+  let space=limit-bytes(JSON.stringify('…'))
   for(const character of characters) {
     space-=bytes(JSON.stringify(character))-2
     if(space<0)break
@@ -113,14 +114,17 @@ const indexedInspect={...inspectTool,
   inputSchema:{...inspectTool.inputSchema,properties:{...inspectTool.inputSchema.properties,
     offset:{type:'integer',minimum:0}}}}
 
-export function resultSession(signal,mode='searchable') {
+export function resultSession(signal,mode='searchable',task='') {
   const results=new Map()
   const counts={saved:0,lookups:0,storedBytes:0,previewBytes:0,lookupBytes:0}
   let used=0, closed=signal.aborted
-  const indexed=mode==='indexed'
+  const focused=mode==='focused'
+  const indexed=focused || mode==='indexed'
+  const taskFocus=focused?focusExpression(task):''
   const tools=indexed?[indexedInspect,indexTool,searchTool]:[inspectTool]
   const index=indexed && !closed?openResultIndex():null
   if(indexed)Object.assign(counts,{indexed:0,indexedBytes:0,ranked:0,skipped:0})
+  if(focused)counts.focused=0
 
   function close() {
     if(closed)return
@@ -142,7 +146,7 @@ export function resultSession(signal,mode='searchable') {
     return true
   }
 
-  function present(text,{remaining,failed=false,truncated=false,source='tool',inline=false}) {
+  function present(text,{remaining,failed=false,truncated=false,source='tool',inline=false,focus}) {
     if(closed || !text)return text
     const size=bytes(text)
     const previewable=!inline && remaining>0 && size>=MIN_RESULT_BYTES
@@ -163,17 +167,36 @@ export function resultSession(signal,mode='searchable') {
     // Skip the final newline only in the preview. Page numbers and the
     // snapshot include the empty line so the original text can be rebuilt.
     const end=text.endsWith('\n')?lines.length-1:lines.length
-    const preview=JSON.stringify({kind:'excerpt',id,lines:lines.length,
+    const excerpt={kind:'excerpt',id,lines:lines.length,
       first:lines.slice(0,2).map(line=>previewLine(line,false)),
-      last:lines.slice(Math.max(0,end-2),end).map(line=>previewLine(line,true)),read:inspectTool.name,...flags})
+      last:lines.slice(Math.max(0,end-2),end).map(line=>previewLine(line,true)),read:inspectTool.name,...flags}
+    let preview=JSON.stringify(excerpt)
+    const query=focused && (focusExpression(focus) || taskFocus)
+    if(query) {
+      const selection=index.focus(id,query)
+      if(selection) {
+        const {line,offset,snippet,match,compact}=selection
+        const metadataBytes=bytes(JSON.stringify({...excerpt,focus:{line,offset,snippet:''}}))-2
+        const preferred=PREVIEW_BYTES-metadataBytes
+        let snippetText=snippet
+        if(bytes(JSON.stringify(snippet))>preferred) {
+          // Drop leading context first so even a tight preview shows the whole match.
+          snippetText=bytes(JSON.stringify(match+'…'))<=preferred?
+            previewLine(compact,false,preferred):previewLine(snippet,false,FOCUS_PREVIEW_BYTES-metadataBytes)
+        }
+        excerpt.focus={line,offset,snippet:snippetText}
+        preview=JSON.stringify(excerpt)
+      }
+    }
     const previewBytes=bytes(preview)
-    if(previewBytes>PREVIEW_BYTES)return text
+    if(previewBytes>(focused?FOCUS_PREVIEW_BYTES:PREVIEW_BYTES))return text
     if(!indexed) {
       const content=Buffer.from(text,encoding)
       results.set(id,{content,encoding,flags})
       used+=content.length+ENTRY_OVERHEAD
     }
     counts.saved++
+    if(excerpt.focus)counts.focused++
     counts.storedBytes+=size
     counts.previewBytes+=previewBytes
     return preview
@@ -183,6 +206,12 @@ export function resultSession(signal,mode='searchable') {
     counts.lookups++
     counts.lookupBytes+=bytes(result)
     return result
+  }
+
+  function snapshot(id) {
+    const saved=!closed && typeof id==='string' && id.length<=36 && index.get(id)
+    if(!saved)throw Error('No such result in this session.')
+    return {text:saved.content.toString(saved.encoding),...saved.flags,source:saved.source}
   }
 
   function inspect({id,line=1,find,offset}) {
@@ -223,5 +252,5 @@ export function resultSession(signal,mode='searchable') {
     if(!store(id,text,path,'utf8',{failed:false,truncated:false}))throw Error('Session index full. Use read or search instead.')
     return JSON.stringify({kind:'indexed',id,source:path,lines:text.split('\n').length})
   }
-  return {present,inspect,request,tools,indexed,close,stats:()=>({...counts})}
+  return {present,inspect,request,tools,indexed,focused,close,stats:()=>({...counts}),...(focused?{snapshot}:{})}
 }

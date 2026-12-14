@@ -4,18 +4,20 @@ import {once} from 'node:events'
 import {stagedFiles} from './staging.js'
 import {requireThat} from './process.js'
 import {isolated} from './isolation.js'
+import {batchOperations,batchTool,canAnalyze,captureLimit,checkCommand,checkDataSource,checkFocus,
+  commandReply,dataTool,focusField,shellInput} from './focused-tools.js'
 import path from 'node:path'
 
 export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell==='sandbox' && policy.budget.calls>0
 
 // An aborted call, a denied permission and a launcher error are not diagnostic
 // output from the requested tool. Keep those on the ordinary error path.
-function failureReply(ctx,name,capture,fallback) {
+function failureReply(ctx,name,capture,fallback,focus) {
   if(!capture?.exitCode || ctx.signal.aborted)return fallback
   const {exitCode,stdout,stderr,truncated}=capture
-  if(name==='command' ? /MXC launcher:/i.test(stderr+stdout) : [125,126,127].includes(exitCode))return fallback
+  if(ctx.policy.environment==='docker' ? [125,126,127].includes(exitCode) : /MXC launcher:/i.test(stderr+stdout))return fallback
   const text='Exit code '+exitCode+'\n'+stderr+(stderr && stdout && !stderr.endsWith('\n')?'\n':'')+stdout
-  const reply=ctx.results.present(text,{remaining:ctx.remaining(),failed:true,truncated,source:name})
+  const reply=ctx.results.present(text,{remaining:ctx.remaining(),failed:true,truncated,source:name,focus})
   return reply===text?fallback:reply
 }
 
@@ -26,14 +28,17 @@ export function harnessTools({config,role,phase,policy,results}) {
   if(!policy.budget.calls || phase==='route')return tools
   const text={type:'string'}, write=phase==='work'
   function add(name,description,properties={},required=Object.keys(properties)) {
+    if(results?.focused && ['list','read','search','command','test','install','web','mcp'].includes(name))
+      properties.focus=focusField
     tools.push({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}})
   }
-  if(config[role].tool==='codex') {
-    if(hasShell(policy))add('command','Run a PowerShell command in a separate offline Windows sandbox scoped to the project snapshot. Each command starts fresh.',{command:text})
+  const codex=config[role].tool==='codex'
+  if(codex && hasShell(policy))add('command','Run a PowerShell command in a separate offline Windows sandbox scoped to the project snapshot. Each command starts fresh.',{command:shellInput})
+  if(codex || results?.focused) {
     add('list','List scoped files by relative prefix.',{prefix:text},[])
     add('read','Read a file, starting at line 1 by default.',{path:text,line:{type:'integer',minimum:1}},['path'])
     add('search','Find a literal in scoped files.',{text,prefix:text},['text'])
-    if(write) {
+    if(write && codex) {
       add('replace','Replace one unique target in a scoped file.',{path:text,find:text,text})
       add('create','Create a new scoped text file.',{path:text,text})
     }
@@ -47,6 +52,8 @@ export function harnessTools({config,role,phase,policy,results}) {
     if(key==='mcp')properties.arguments={type:'object'}
     add(key,'Run the approved '+key+' by zero-based index. '+JSON.stringify(list),properties,['index'])
   }
+  if(results?.focused && tools.some(t=>t.name==='command' || t.name==='test'))tools.push(batchTool(policy))
+  if(canAnalyze({policy,results}))tools.push(dataTool)
   if(results && (results.indexed || tools.some(t=>['list','search','command','web','test','install'].includes(t.name))))
     tools.push(...results.tools)
   return tools
@@ -60,10 +67,30 @@ export async function openTools(ctx,tools,operate,count) {
   // File approvals cover the resulting proposal during import. Command
   // approvals always precede execution, including when a session is cancelled.
   let sequence=Promise.resolve(), queued=0
-  const scoped={...ctx,signal,dir:ctx.gateway,remaining:()=>ctx.remaining()-queued,
+  const base={...ctx,signal,dir:ctx.gateway,
     permission:(key,detail)=>key==='edit'?undefined:ctx.permission(key,detail,signal)}
-  async function call(params) {
+  const batchSchema=tools.find(t=>t.name==='run_batch')?.inputSchema
+  function queuedCalls(params) {
+    if(params?.name!=='run_batch' || !batchSchema)return 1
+    const [key]=batchSchema.required
+    const list=params.arguments?.[key]
+    return Array.isArray(list)?Math.min(batchSchema.properties[key].maxItems,list.length):1
+  }
+  async function batch(args) {
+    const operations=batchOperations(ctx.policy,args,ctx.remaining())
+    const items=[]
+    for(const op of operations) {
+      signal.throwIfAborted()
+      const reply=await call(op,operations.length-items.length-1)
+      items.push({failed:!!reply.isError,result:reply.content[0].text})
+      if(reply.isError)break
+    }
+    const text=JSON.stringify({items,skipped:operations.length-items.length})
+    return {isError:items.at(-1).failed,content:[{type:'text',text}]}
+  }
+  async function call(params,reserved=0) {
     const name=params?.name
+    const scoped={...base,remaining:()=>ctx.remaining()-queued-reserved}
     let capture
     try {
       signal.throwIfAborted()
@@ -78,23 +105,26 @@ export async function openTools(ctx,tools,operate,count) {
       const schema=tool.inputSchema
       requireThat(args && typeof args==='object' && !Array.isArray(args) && Object.keys(args).every(k=>Object.hasOwn(schema.properties,k)) &&
         schema.required.every(k=>Object.hasOwn(args,k)),'Check the tool arguments.')
+      if(ctx.results?.focused)checkFocus(args.focus)
+      if(name==='process_data')checkDataSource(args)
+      if(name==='run_batch')return await batch(args)
       const op={...args,op:name}
       count(name,op.path||op.prefix||'')
       scoped.files=stagedFiles(ctx.gateway,ctx.policy)
-      if(ctx.results && ['command','test','install'].includes(name))capture={}
+      if(ctx.results && ['command','test','install','process_data','mcp'].includes(name))capture={}
       if(name==='command') {
-        requireThat(hasShell(ctx.policy) && typeof op.command==='string' && op.command.length<=16000 && op.command.trim() && !op.command.includes('\0'),'Use a short PowerShell command.')
+        requireThat(hasShell(ctx.policy),'Command access disabled.')
+        checkCommand(op.command)
         const shell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
         const output=await isolated(ctx.gateway,shell,['-NoProfile','-NonInteractive','-Command',op.command],
-          {signal,seconds:90,max:20000,clip:true,capture},{write:ctx.phase==='work'})
-        const text=output||'Exit code 0'
-        const reply=ctx.results?.present(text,{remaining:scoped.remaining(),truncated:capture.truncated,source:name})??text
+          {signal,seconds:90,max:captureLimit(scoped,20000),clip:true,capture},{write:ctx.phase==='work'})
+        const reply=commandReply(scoped,output||'Exit code 0',name,op.focus,capture?.truncated,20000)
         return {content:[{type:'text',text:reply}]}
       }
       const result=await operate(scoped,op,capture)
-      return {content:[{type:'text',text:String(result)}]}
+      return {content:[{type:'text',text:String(result)}],...(capture?.remoteFailed?{isError:true}:{})}
     } catch(error) {
-      const text=failureReply(scoped,name,capture,error.message.slice(0,3000))
+      const text=failureReply(scoped,name,capture,String(error?.message??error).slice(0,3000),params?.arguments?.focus)
       return {isError:true,content:[{type:'text',text}]}
     }
   }
@@ -120,8 +150,9 @@ export async function openTools(ctx,tools,operate,count) {
       if(method==='tools/list')return respond({tools})
       if(method==='tools/call') {
         // Already queued requests may consume the last available lookup.
-        queued++
-        sequence=sequence.then(()=>{queued--;return call(params)})
+        const cost=queuedCalls(params)
+        queued+=cost
+        sequence=sequence.then(()=>{queued-=cost;return call(params)})
         return respond(await sequence)
       }
       send(200,{jsonrpc,id,error:{code:-32601,message:'Unknown method'}})

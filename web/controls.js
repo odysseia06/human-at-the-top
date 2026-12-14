@@ -2,10 +2,11 @@ import {face} from './art.js'
 
 const environments={native:'Read-only snapshot',clone:'Git clone',docker:'Docker checks'}
 const labels={environment:'Environment',permissions:'Permissions',context:'Context',budget:'Budget'}
-const rights={read:'Read project files',edit:'Edit code',test:'Run tests',install:'Install dependencies',web:'Read web pages',spawn:'Select agents',mcp:'Use MCP tools'}
+const rights={read:'Read project files',edit:'Edit code',test:'Run tests',install:'Install dependencies',web:'Read web pages',spawn:'Select agents',mcp:'Use MCP tools',analyze:'Run data scripts'}
 const choices={allow:'Allow',ask:'Ask me',deny:'Deny'}
 const amounts={design:'Instructions & design',code:'Project files',explore:'Tool results',reserve:'Reserved output'}
-const resultModes={inline:'Inline',searchable:'Searchable excerpts',indexed:'Ranked search'}
+const resultModes={inline:'Inline',searchable:'Searchable excerpts',indexed:'Ranked search',focused:'Focused replies'}
+const dataScripts='Runs agent-written JavaScript on one scoped UTF-8 file or saved text in a fresh offline MXC or Docker workspace containing just the script and input. No project mount or host fallback.'
 const limits={minutes:'Minutes per agent',calls:'Tool calls',parallel:'Concurrent agents',repairs:'Repair rounds',input:'Input tokens',output:'Output tokens',tokens:'Total tokens',usd:'Cost in USD',featureTokens:'Feature tokens',featureUsd:'Feature cost in USD'}
 const names={planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst'}
 const n=x=>x.toLocaleString('en-US')
@@ -19,7 +20,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
   const types=()=>read().state.library.types
   const get=id=>{
     const p=read().state.policies[id]
-    return {codexShell:'off',...p,context:{resultMode:'inline',...p?.context}}
+    return {codexShell:'off',...p,access:{analyze:'deny',...p?.access},context:{resultMode:'inline',...p?.context}}
   }
   const chosen=()=>types().find(t=>t.id===(read().tab||read().p.config.worker.typeId)) || types()[1]
   const edit=key=>btn('control','Edit','edit','small',`data-key="${key}" aria-label="Edit ${labels[key].toLowerCase()}"`)
@@ -81,6 +82,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
     if(key==='permissions') {
       return '<p>Ask me pauses for approval. Native edits are reviewed per file before import. Tests and installs here control HATT tools. The optional Codex shell has separate permissions under Environment.</p>'+
         pair(entries(rights,(k,v)=>select(v,k,(['edit','install'].includes(k)&&role!=='worker')||(k==='spawn'&&role!=='planner')?{deny:'Deny · role limit'}:choices,p.access[k])))+
+        '<p><b>Run data scripts</b> requires Focused replies. '+dataScripts+'</p>'+
         section('File access')+'<p>One relative path per line. A folder includes its descendants. Empty inclusion lists allow all eligible files. Common secret files, links and Git metadata are excluded.</p>'+
         pair(lines('Include only','paths',p.paths,'src\ntests')+lines('Exclude','exclude',p.exclude,'src/private'))+
         section('Approved tools')+'<p>Docker only. Enter one exact argument array per line. Empty lists disable these tools. Setup commands run offline and repeat before tests. The required project check is configured separately under Project defaults.</p>'+
@@ -96,6 +98,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
         pair(num('Design and notes','design',c.design)+num('Project files','code',c.code))+
         pair(num('Tool results','explore',c.explore)+select('Large tool replies','resultMode',resultModes,c.resultMode))+
         '<p>Choose Searchable excerpts to keep long HATT replies in memory. Ranked search finds matches across replies and files the agent chooses within its scope. The temporary index can use disk space and is deleted when the session ends. Each lookup or file added costs one tool call.</p>'+
+        '<p>Choose Focused replies for automatic relevant snippets and the option to batch permitted commands. Data scripts require the separate Run data scripts permission.</p>'+
         pair(num('Warn at %','warn',c.warn)+num('Compact at %','compact',c.compact))+
         '<p>Token counts are estimates. The current request, acceptance criteria and review patch stay intact. Optional content is shortened first.</p>'+
         pair(select('Product vision','vision',modes,c.vision)+select('Architecture','architecture',modes,c.architecture)+
@@ -177,13 +180,14 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
           <p>Codex shell · ${env.environment!=='docker' && env.codexShell==='sandbox'?'Sandboxed local commands beyond the allowlist':'Off'}</p>
           <p>${n(c.window)} context · ${b.tokens?n(b.tokens)+' tokens':'No token cap'} · ${b.usd?'$'+b.usd:'No USD cap'}</p>
           <p>Large tool replies · ${resultModes[c.resultMode]}</p>
+          ${a.access.analyze==='deny'?'':c.resultMode==='focused'?'<p>'+dataScripts+'</p>':'<p>Run data scripts requires Focused replies.</p>'}
           <pre>${esc(JSON.stringify({...a,environment:env.environment,codexShell:env.codexShell,image:env.image,cpus:env.cpus,memory:env.memory,context:c,budget:b},null,2))}</pre></details>`
       }).join('')}</details>`
   }
   function logs(r) {
     if(!r.policy)return ''
     const c=r.context,b=r.policy.budget,results=r.resultStats
-    const ranked=r.policy.context?.resultMode==='indexed'
+    const ranked=['indexed','focused'].includes(r.policy.context?.resultMode)
     return `${r.waiting?'<p>Waiting for a free agent slot.</p>':''}
       <h3>${environments[r.policy.environment]} · ${r.execution==='harness'?'Native session':(r.turns||0)+' '+(r.demo?'scripted':'model')+' '+(r.turns===1?'reply':'replies')} · ${r.operations||0} of ${b.calls} tools</h3>
       ${r.isolation==='mxc'?'<p>Windows MXC · Isolated process</p>':''}
@@ -192,7 +196,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       ${c?`<p>Estimated input ${n(c.input)} + ${n(r.policy.context.reserve)} reserved for output · ${c.percent}% of ${n(r.policy.context.window)}${c.compacted?' · Optional context shortened':''}${c.warning?' · Near context limit':''}</p>
         <details><summary>Context sources</summary><p>Required task and instructions · ${n(c.core)}</p>${c.sources.map(s=>item(esc(s.label)+(s.clipped?' (excerpt)':''),n(s.tokens))).join('')}${c.omitted.length?'<p>Omitted · '+esc(c.omitted.join(', '))+'</p>':''}</details>`:''}
       ${r.itemId && r.before?`<p>Prior request usage · ${r.before.tokens==null?'Tokens unknown':n(r.before.tokens)+' tokens'} · ${r.before.usd==null?'Cost unknown':'$'+r.before.usd.toFixed(4)}</p>`:''}
-      ${results?`<p>${ranked?'Ranked search':'Searchable tool replies'} · Excerpted ${n(results.saved)} · Lookups ${n(results.lookups)}${results.ranked==null?'':` (${n(results.ranked)} ranked)`}${results.indexed==null?'':` · Indexed ${n(results.indexed)}`}${results.skipped==null?'':` · Skipped ${n(results.skipped)}`}<br>
+      ${results?`<p>${ranked?resultModes[r.policy.context.resultMode]:'Searchable tool replies'} · Excerpted ${n(results.saved)} · Lookups ${n(results.lookups)}${results.ranked==null?'':` (${n(results.ranked)} ranked)`}${results.indexed==null?'':` · Indexed ${n(results.indexed)}`}${results.skipped==null?'':` · Skipped ${n(results.skipped)}`}${results.focused==null?'':` · Previews with relevant snippets ${n(results.focused)}`}<br>
         Bytes · ${ranked?'Excerpt originals':'Stored'} ${n(results.storedBytes)} · Previews ${n(results.previewBytes)} · Lookup replies ${n(results.lookupBytes)}${results.indexedBytes==null?'':` · Indexed ${n(results.indexedBytes)}`}</p>`:''}
       ${r.tools?.length?`<details><summary>Tool and permission log (${r.tools.length})</summary>${r.tools.map(t=>`<p><b>${esc(t.name)} · ${esc(t.decision)}</b> ${esc(t.detail)}</p>`).join('')}</details>`:''}
       <details><summary>Frozen run settings</summary><pre>${esc(JSON.stringify(r.policy,null,2))}</pre></details>`

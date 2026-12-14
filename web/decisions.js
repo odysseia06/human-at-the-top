@@ -1,6 +1,6 @@
 const providerNames = { codex:'Codex', claude:'Claude Code' }
 const access = {read:'Read project files',edit:'Edit code',test:'Run tests',install:'Install dependencies',
-  web:'Read web pages',spawn:'Select agents',mcp:'Use MCP tools'}
+  web:'Read web pages',spawn:'Select agents',mcp:'Use MCP tools',analyze:'Run data scripts'}
 const date = value => new Date(value).toLocaleString()
 const short = value => value?.slice(0,8)
 

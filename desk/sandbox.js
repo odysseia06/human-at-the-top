@@ -153,5 +153,5 @@ export async function mcp(dir,policy,files,entry,data,signal) {
     }
   })
   requireThat(result,'MCP tool did not return a result.')
-  return JSON.stringify(result).slice(0,16000)
+  return result
 }

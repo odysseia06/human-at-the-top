@@ -306,7 +306,7 @@ export class Desk {
     }
     const key=p.id+':manual:'+randomUUID()
     const item={title,events:[]}
-    this.job(key,signal=>this.ask(p,item,{dir:p.path,role,phase:'task',signal,config,jobKey:key,agentName,
+    this.job(key,signal=>this.ask(p,item,{dir:p.path,role,phase:'task',signal,config,jobKey:key,agentName,focus:task,
       prompt:'Inspect this project for the operator. Return a concise report with evidence. No edits.\n'+title+'\n'+task
     }),()=>{}) // The log owns the reply and any failure for a standalone task.
     return {log:true}
@@ -344,7 +344,7 @@ export class Desk {
     this.job(p.id + ':' + item.id, async signal => {
       const context = { request: item.title, kind: item.kind, details: item.details, design: item.design,
         slices: item.slices, latestComment:comment, selectedComments:selectedText||undefined }
-      const {next,reply}=await this.ask(p, item, { dir: p.path, config, role: 'planner', phase: 'plan',
+      const {next,reply}=await this.ask(p, item, { dir: p.path, config, role: 'planner', phase: 'plan',focus:comment,
         prompt: prompts.plan + '\n' + JSON.stringify(context), signal,validate:text=>{
           const data=object(text)
           return {next:plan(data),reply:string(data.reply,6000)}

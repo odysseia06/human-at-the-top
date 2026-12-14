@@ -6,7 +6,7 @@ export function defaultsFor(role) {
   return {
     environment:write?'clone':'native',codexShell:'off', image:baseImage,cpus:2,memory:1024,
     access:{read:'allow',edit:write?'allow':'deny',test:role==='reader'?'deny':'allow',
-      install:write?'ask':'deny',web:lead||write?'ask':'deny',spawn:lead?'allow':'deny',mcp:'deny'},
+      install:write?'ask':'deny',web:lead||write?'ask':'deny',spawn:lead?'allow':'deny',mcp:'deny',analyze:'deny'},
     paths:[], exclude:[], tests:[], installs:[], urls:[], servers:[],
     context:{design:8000,code:24000,explore:40000,reserve:16000,window:128000,warn:75,compact:90,
       vision:lead?'full':'summary',architecture:lead?'full':'summary',related:lead?'open':'linked',
@@ -18,7 +18,8 @@ export function defaultsByType(config,library) {
   return Object.fromEntries(library.types.map(t=>{
     const policy=config.profiles?.[t.id] || defaultsFor(t.role)
     const {context}=policy
-    return [t.id, {...policy,context:{...context,resultMode:resultMode(context.resultMode)}}]
+    return [t.id, {...policy,access:{...policy.access,analyze:analyzePermission(policy.access.analyze)},
+      context:{...context,resultMode:resultMode(context.resultMode)}}]
   }))
 }
 function limit(n,min,max,label,integer=true) {
@@ -31,7 +32,10 @@ function pick(v,options,label) {
   return v
 }
 function resultMode(mode='inline') {
-  return pick(mode,['inline','searchable','indexed'],'tool reply mode')
+  return pick(mode,['inline','searchable','indexed','focused'],'tool reply mode')
+}
+function analyzePermission(value='deny') {
+  return pick(value,['deny','ask','allow'],'analyze permission for this role')
 }
 function list(values,fn,max=30) {
   requireThat(Array.isArray(values) && values.length<=max,'Supply a list with up to '+max+' entries.')
@@ -68,7 +72,8 @@ export function policyFor(role,raw) {
   policy.memory=limit(raw.memory,128,32768,'memory in MiB')
   for(const k of Object.keys(policy.access)) {
     const locked=(['edit','install'].includes(k) && role!=='worker') || (k==='spawn' && role!=='planner')
-    policy.access[k]=pick(raw.access[k],locked?['deny']:['deny','ask','allow'],k+' permission for this role')
+    policy.access[k]=k==='analyze'?analyzePermission(raw.access[k]):
+      pick(raw.access[k],locked?['deny']:['deny','ask','allow'],k+' permission for this role')
   }
   for(const key of ['paths','exclude']) policy[key]=list(raw[key],relative)
   for(const key of ['tests','installs']) policy[key]=list(raw[key],argv)
@@ -112,5 +117,6 @@ export function resolvePolicy(config,lib,type,overrides={}) {
   const {environment,image,cpus,memory,codexShell='off'}=of(overrides.environment || type.id)
   const {context}=of(overrides.context || type.id)
   return structuredClone({...base,environment,image,cpus,memory,codexShell,
+    access:{...base.access,analyze:analyzePermission(base.access.analyze)},
     context:{...context,resultMode:resultMode(context.resultMode)},budget:of(overrides.budget || type.id).budget})
 }

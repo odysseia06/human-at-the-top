@@ -582,6 +582,203 @@ test('searchable file searches report matches outside the captured part of a lin
   assert.equal(r.operations,3)
 })
 
+test('focused Claude reads choose the task or explicit focus without granting commands or scripts',async t=>{
+  const w=await workspace(t,invoke)
+  await searchFixture(w)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='focused'
+  policy.budget.calls=3
+  await saveProfile(w,'reader',policy)
+  w.desk.harnessProcess=async(dir,tool,args,{input})=>{
+    const url=cliUrl(args)
+    const {tools}=await rpc(url,'tools/list')
+    const names=tools.map(t=>t.name)
+    for(const key of ['list','search','read','inspect_result','search_results','index_file'])assert.ok(names.includes(key))
+    for(const key of ['command','run_batch','process_data'])assert.ok(!names.includes(key))
+    assert.match(input,/Prefer HATT list/)
+    const read=async fields=>{
+      const response=await rpc(url,'tools/call',{name:'read',arguments:{path:searchFile,...fields}})
+      assert.ok(!response.isError,response.content[0].text)
+      return response.content[0].text
+    }
+    const automatic=JSON.parse(await read())
+    assert.equal(automatic.focus.line,15)
+    assert.match(automatic.focus.snippet,/marker1Xvalue/)
+    const manual=JSON.parse(await read({focus:'marker'}))
+    assert.ok([30,75].includes(manual.focus.line))
+    assert.match(manual.focus.snippet,/marker\[1\]\.value/)
+    assert.match(await read(),/row 96 ordinary/)
+    return fakeResult(tool,'Checked the requested lines.')
+  }
+  await w.call('dispatch',{...manual,task:'Find marker1Xvalue',connectionId:'audit'})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.resultStats.focused,2)
+  assert.equal(r.resultStats.lookups,0)
+  assert.equal(r.operations,3)
+})
+
+test('focused data scripts require in-scope input and approval for the exact script',requiresMxc,async t=>{
+  const w=await workspace(t,invoke)
+  await searchFixture(w)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='focused'
+  policy.access.analyze='ask'
+  policy.exclude=[excludedSearchFile]
+  policy.budget.calls=5
+  await saveProfile(w,'reader',policy)
+  w.desk.harnessProcess=async(dir,tool,args)=>{
+    const url=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+    const request=(name,fields)=>rpc(url,'tools/call',{name,arguments:fields})
+    const {id}=JSON.parse((await request('read',{path:searchFile})).content[0].text)
+    const code="console.log(text.split('\\n').length)"
+    const malformed=await request('process_data',{path:searchFile,code,extra:true})
+    assert.ok(malformed.isError)
+    assert.match(malformed.content[0].text,/tool arguments/)
+    for(const input of [{},{path:excludedSearchFile},{path:searchFile,id},{id:'0'.repeat(36)}]) {
+      const error=await request('process_data',{...input,code})
+      assert.ok(error.isError)
+      assert.match(error.content[0].text,/listed file|one file path|No such result/)
+    }
+    for(const allow of [false,true]) {
+      const response=request('process_data',allow?{id,code}:{path:searchFile,code})
+      const ticket=await until(()=>w.desk.view(w.p.id).pending[0])
+      assert.equal(ticket.key,'analyze')
+      assert.ok(ticket.detail.includes(allow?id:searchFile))
+      assert.ok(ticket.detail.endsWith(code))
+      assert.doesNotMatch(ticket.detail,/ordinary/)
+      await w.call('permission',{ticket:ticket.id,allow})
+      const reply=await response
+      assert.equal(!!reply.isError,!allow)
+      assert.match(reply.content[0].text,allow?/^96\s*$/:/declined/)
+    }
+    return fakeResult(tool,'Counted the rows.')
+  }
+  await w.call('dispatch',manual)
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,5)
+  const detail=await w.call('spawn',{id:r.id})
+  assert.deepEqual(detail.tools.filter(t=>t.name==='analyze').map(t=>t.decision),['declined','approved'])
+})
+
+test('focused MCP diagnostics retain errors while only plain text enters the index',{skip:!process.env.HATT_DOCKER_TEST},async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='focused'
+  policy.environment='docker'
+  policy.access.mcp='allow'
+  policy.budget.calls=3
+  policy.servers=[{tool:'report',command:['node','-e',`require('readline').createInterface({input:process.stdin}).on('line',s=>{
+    const {id,params}=JSON.parse(s)
+    if(!id)return
+    const report={isError:true,content:[{type:'text',text:'ordinary\\n'.repeat(2500)+'missing argument'}]}
+    if(params.arguments?.extra)report.structuredContent={code:12}
+    console.log(JSON.stringify({jsonrpc:'2.0',id,result:id===1?{protocolVersion:'2025-06-18'}:report}))
+  })`]}]
+  await saveProfile(w,'reader',policy)
+  w.desk.harnessProcess=async(dir,tool,args)=>{
+    const url=cliUrl(args)
+    for(const extra of [true,false]) {
+      const result=await rpc(url,'tools/call',{name:'mcp',arguments:{index:0,arguments:{extra},focus:'missing'}})
+      assert.equal(result.isError,true)
+      const text=result.content[0].text
+      if(extra)assert.equal(text.length,16000)
+      else {
+        const preview=JSON.parse(text)
+        assert.equal(preview.failed,true)
+        assert.match(preview.focus.snippet,/missing argument/)
+      }
+    }
+    return fakeResult(tool,'Observed the missing argument.')
+  }
+  await w.call('dispatch',{...manual,connectionId:'audit'})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.resultStats.indexed,1)
+  assert.equal(r.resultStats.focused,1)
+})
+
+for(const docker of [false,true])test('run_batch validates all inputs and stops on '+(docker?'test denial':'command failure'),
+  docker?{skip:!process.env.HATT_DOCKER_TEST}:requiresMxc,async t=>{
+  const w=await workspace(t,invoke)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='focused'
+  policy.budget.calls=4
+  if(docker) {
+    policy.environment='docker'
+    policy.access.test='ask'
+    policy.tests=[['node','-e',"console.log('ordinary\\n'.repeat(3000)+'uncommon\\nlast\\nlast')"],['node','-v']]
+  } else policy.codexShell='sandbox'
+  await saveProfile(w,'reader',policy)
+  w.desk.harnessProcess=async(dir,tool,args)=>{
+    const url=docker?cliUrl(args):args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+    const batch=list=>rpc(url,'tools/call',{name:'run_batch',arguments:{[docker?'tests':'commands']:list,focus:'uncommon'}})
+    const list=docker?[0,1,0]:["[Console]::Write(('ordinary'+[char]10)*3000+'uncommon'+[char]10+'last'+[char]10+'last')",'exit 7','exit 0']
+    const bad=await batch([list[0],docker?9:' '])
+    assert.ok(bad.isError)
+    assert.match(bad.content[0].text,/approved test|PowerShell command/)
+    const response=batch(list)
+    if(docker)for(const allow of [true,false]) {
+      const ticket=await until(()=>w.desk.view(w.p.id).pending[0],400)
+      assert.equal(ticket.key,'test')
+      await w.call('permission',{ticket:ticket.id,allow})
+    }
+    const reply=await response
+    assert.equal(reply.isError,true)
+    const {items,skipped}=JSON.parse(reply.content[0].text)
+    assert.equal(skipped,1)
+    assert.deepEqual(items.map(i=>i.failed),[false,true])
+    assert.match(items[1].result,docker?/declined/:/7/)
+    const preview=JSON.parse(items[0].result)
+    assert.equal(preview.truncated,false)
+    assert.equal(preview.focus.line,3001)
+    const page=await rpc(url,'tools/call',{name:'inspect_result',arguments:{id:preview.id,line:preview.focus.line}})
+    assert.equal(JSON.parse(page.content[0].text).lines[0].trim(),'uncommon')
+    assert.match((await batch(list)).content[0].text,/Not enough calls/)
+    return fakeResult(tool,'Checked the stopped batch.')
+  }
+  await w.call('dispatch',{...manual,connectionId:docker?'audit':'read'})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,3)
+  assert.equal(r.resultStats.focused,1)
+})
+
+test('focused commands reserve every call in a queued batch before previewing output',async t=>{
+  const policy=defaultsFor('worker'),signal=new AbortController().signal
+  policy.environment='docker'
+  policy.tests=[['example']]
+  policy.context.resultMode='focused'
+  const results=resultSession(signal,'focused')
+  t.after(results.close)
+  let remaining=3
+  const ctx={gateway:temp(t),policy,signal,results,remaining:()=>remaining,role:'worker',phase:'work',config:{worker:{tool:'claude'}}}
+  const output='fixture\n'.repeat(500)
+  const waiting=Promise.withResolvers()
+  const bridge=await openTools(ctx,harnessTools(ctx),async scope=>{
+    if(remaining===2) {
+      waiting.resolve()
+      await until(()=>scope.remaining()===0)
+    }
+    return scope.results.present(output,{remaining:scope.remaining()})
+  },()=>remaining--)
+  t.after(()=>bridge.close())
+  const first=rpc(bridge.url,'tools/call',{name:'test',arguments:{index:0}})
+  await waiting.promise
+  const batch=rpc(bridge.url,'tools/call',{name:'run_batch',arguments:{tests:[0,0]}})
+  assert.equal((await first).content[0].text,output)
+  const {items,skipped}=JSON.parse((await batch).content[0].text)
+  assert.equal(skipped,0)
+  assert.deepEqual(items.map(item=>item.result),[output,output])
+  assert.equal(remaining,0)
+  assert.equal(results.stats().saved,0)
+})
+
 test('searchable replies exclude launcher errors and preserve the budget for queued calls',async t=>{
   const policy=defaultsFor('worker'),signal=new AbortController().signal
   policy.environment='docker'
@@ -768,6 +965,41 @@ async function scripted(w,source) {
   return w.call('library',{key:'connections',version:w.desk.state.library.version,record:{
     name:'Test model',tool:'custom',program:process.execPath,args:[program],format:'json',model:'test',effort:'medium',inputRate:2,outputRate:10}})
 }
+test('focused custom CLI reduces a file and its saved read in isolated scripts',requiresMxc,async t=>{
+  const w=await workspace(t,invoke)
+  const lines=await searchFixture(w)
+  const policy=profile(w,'reader')
+  policy.context.resultMode='focused'
+  policy.access.analyze='allow'
+  policy.budget.calls=3
+  await saveProfile(w,'reader',policy)
+  const id=await scripted(w,`const assert=require('node:assert/strict')
+    const history=input.split('\\n').filter(line=>line.startsWith('{"request":')).map(line=>JSON.parse(line))
+    const code='console.log(text.length)'
+    assert.ok(!input.includes(${JSON.stringify(lines[53])}))
+    if(!history.length) {
+      assert.match(input,/process_data/)
+      respond({hatt:[{op:'read',path:${JSON.stringify(searchFile)},focus:'marker1Xvalue'},
+        {op:'process_data',path:${JSON.stringify(searchFile)},code}]})
+    } else {
+      const preview=JSON.parse(history.find(entry=>entry.request.op==='read').result)
+      assert.equal(preview.focus.line,15)
+      const counts=history.filter(entry=>entry.request.op==='process_data').map(entry=>Number(entry.result))
+      assert.equal(counts[0],${lines.join('\n').length})
+      if(history.length===2)respond({hatt:[{op:'process_data',id:preview.id,code}]})
+      else {
+        assert.equal(counts[0],counts[1])
+        respond('Both counts agree.')
+      }
+    }`)
+  await w.call('dispatch',{...manual,connectionId:id})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,3)
+  assert.equal(r.resultStats.focused,1)
+})
+
 test('searchable tool results stay compact across custom CLI turns',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const lines=await searchFixture(w)

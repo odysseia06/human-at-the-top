@@ -12,6 +12,7 @@ import {Meter,estimate} from './meter.js'
 import {inspectPatch,assemble} from './context.js'
 import {runNative} from './native.js'
 import {resultSession} from './tool-results.js'
+import {canAnalyze,captureLimit,checkFocus,commandReply,mcpReply,processData} from './focused-tools.js'
 
 export async function authorize(desk,p,spawn,policy,key,detail,signal,meter) {
   const choice=policy.access[key]
@@ -67,6 +68,13 @@ function guide({policy,phase,config,results},remaining,batchError) {
     options.push({op:'index_file',path:'listed file'},{op:'search_results',query:'plain words'})
     lookup+='\nIndex a scoped file with index_file. search_results ranks passages across files you indexed and captured HATT replies in this session. Use 1–12 words, all required. Pass next as start for more hits. For inspect_result use the hit id and snapshot line, optionally offset. To continue a long line pass nextOffset as offset and next as line.'
   }
+  if(results?.focused) {
+    lookup+='\nLong output can include a task-relevant focus snippet. Optionally set focus to short search words on read, list, search or approved external operations. Batch related tests in one hatt array. Each needs its own index and call. Leave a spare call for follow-up.'
+    if(canAnalyze({policy,results})) {
+      options.push({op:'process_data',path:'listed file',code:'console.log(text.length)'})
+      lookup+='\nUse process_data to analyze a UTF-8 file or pass id instead of path for a saved snapshot. JavaScript runs offline on the string text. Print only the answer with console.log. No project files are mounted.'
+    }
+  }
   if(phase==='work' && a.edit!=='deny') options.push({op:'replace',path:'file',find:'unique original substring',text:'replacement'},
     {op:'patch',path:'file',edits:[{find:'first target',text:'replacement'},{find:'second target',text:'replacement'}]},
     {op:'create',path:'new file',text:'content'},{op:'remove',path:'file'})
@@ -114,9 +122,11 @@ async function operate(ctx,op,capture) {
   const {dir,signal,phase,files,policy,permission,setup}=ctx
   const name=op.path
   const index=op.index
+  if(ctx.results?.focused)checkFocus(op.focus)
+  if(op.op==='process_data')return processData(ctx,op,capture??{})
   const reply=(text,{truncated=false,marked=false}={})=>{
     if(!ctx.results)return text
-    const value=ctx.results.present(text,{remaining:ctx.remaining(),truncated,source:op.op})
+    const value=ctx.results.present(text,{remaining:ctx.remaining(),truncated,source:op.op,focus:op.focus})
     if(truncated && !marked && value===text)return text+(text.endsWith('\n')?'':'\n')+'[truncated]'
     return value
   }
@@ -154,9 +164,11 @@ async function operate(ctx,op,capture) {
     const lines=textFile(dir,name,policy).split('\n')
     const page=lines.slice(start,start+300).join('\n')
     const output=page.slice(0,20000)
-    if(ctx.results?.indexed)ctx.results.present(output,{source:'read from '+(start+1)+' · '+name,inline:true,
-      truncated:start>0 || start+300<lines.length || page.length>20000})
-    return output
+    if(!ctx.results?.indexed)return output
+    const cut=start+300<lines.length || page.length>20000
+    const value=ctx.results.present(output,{source:'read from '+(start+1)+' · '+name,inline:!ctx.results.focused,
+      remaining:ctx.remaining(),focus:op.focus,truncated:start>0 || cut})
+    return ctx.results.focused && cut && value===output?output+'\n[truncated]':value
   }
   if(editOps.includes(op.op)) {
     requireThat(phase==='work','Read-only task. File edits are disabled.')
@@ -177,7 +189,8 @@ async function operate(ctx,op,capture) {
     const server=policy.servers[index]
     requireThat(server,'MCP tool outside the allowlist.')
     await permission('mcp',JSON.stringify({server,arguments:op.arguments}))
-    return mcp(dir,policy,files,server,op.arguments||{},signal)
+    const result=await mcp(dir,policy,files,server,op.arguments||{},signal)
+    return mcpReply(ctx,op,server,result,capture)
   }
   requireThat(['test','install'].includes(op.op),'Unknown operation.')
   const cmd=(op.op==='test'?policy.tests:policy.installs)[index]
@@ -191,9 +204,9 @@ async function operate(ctx,op,capture) {
   // recoverable error channel for command diagnostics.
   if(ctx.results)capture??={}
   const output=await container(dir,policy,files,['/bin/sh','-ec',script,'hatt',...args.flat()],
-    {signal,max:16000,clip:true,capture})
+    {signal,max:captureLimit(ctx,16000),clip:true,capture})
   if(op.op==='install')setup.push(cmd)
-  return reply(output || 'Exit code 0',{truncated:capture?.truncated,marked:true})
+  return commandReply(ctx,output || 'Exit code 0',op.op,op.focus,capture?.truncated,16000)
 }
 
 export async function runAgent(desk,p,item,call,spawn) {
@@ -237,8 +250,10 @@ export async function runAgent(desk,p,item,call,spawn) {
     if(managed)gateway=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-model-')))
     const files=new Set(await manifest(dir,policy,signal))
     if(p.demo && phase==='work') requireThat(files.has('daybook.mjs') && files.has('daybook.test.mjs'),'Daybook needs both example files.')
-    if(managed && phase!=='route' && budget.calls>=2 && ['searchable','indexed'].includes(context.resultMode))
-      results=resultSession(signal,context.resultMode)
+    if(managed && phase!=='route' && budget.calls>=2 && ['searchable','indexed','focused'].includes(context.resultMode)) {
+      const task=[call.slice,call.focus,item.question,item.title,item.details].filter(Boolean).join(' ')
+      results=resultSession(signal,context.resultMode,task)
+    }
     const ctx={...call,dir,signal,policy,files,permission,setup:[],home:desk.home,results}
     if(managed)meter.publish({isolation:'mxc'})
     await inspectPatch(ctx,policy)
