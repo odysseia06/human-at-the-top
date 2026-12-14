@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {appendFileSync,existsSync,mkdtempDisposableSync} from 'node:fs'
+import {appendFileSync,mkdtempDisposableSync,realpathSync} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -50,8 +50,10 @@ async function identity(dir) {
 
 async function fixture(t,{slices,routed=false,check=[],analyze=false}) {
   const temp=mkdtempDisposableSync(path.join(os.tmpdir(),'hatt-handoff-'))
-  const repo=path.join(temp.path,'checkout')
-  const desk=new Desk(path.join(temp.path,'state'))
+  // Windows can supply a short name or different casing for the temp directory.
+  const root=realpathSync.native(temp.path)
+  const repo=path.join(root,'checkout')
+  const desk=new Desk(path.join(root,'state'))
   t.after(()=>{desk.db.close();temp.remove()})
   await setupSample(repo)
   await identity(repo)
