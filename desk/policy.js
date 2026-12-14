@@ -10,7 +10,7 @@ export function defaultsFor(role) {
     paths:[], exclude:[], tests:[], installs:[], urls:[], servers:[],
     context:{design:8000,code:24000,explore:40000,reserve:16000,window:128000,warn:75,compact:90,
       vision:lead?'full':'summary',architecture:lead?'full':'summary',related:lead?'open':'linked',
-      discussion:lead?'recent':'decisions',resultMode:'inline',files:[]},
+      discussion:lead?'recent':'decisions',resultMode:'inline',continuity:'off',files:[]},
     budget:{minutes:12,calls:24,input:0,output:0,tokens:0,usd:0,parallel:3,repairs:2,featureTokens:0,featureUsd:0}
   }
 }
@@ -19,7 +19,7 @@ export function defaultsByType(config,library) {
     const policy=config.profiles?.[t.id] || defaultsFor(t.role)
     const {context}=policy
     return [t.id, {...policy,access:{...policy.access,analyze:analyzePermission(policy.access.analyze)},
-      context:{...context,resultMode:resultMode(context.resultMode)}}]
+      context:{...context,resultMode:resultMode(context.resultMode),continuity:continuity(t.role,context.continuity)}}]
   }))
 }
 function limit(n,min,max,label,integer=true) {
@@ -33,6 +33,9 @@ function pick(v,options,label) {
 }
 function resultMode(mode='inline') {
   return pick(mode,['inline','searchable','indexed','focused'],'tool reply mode')
+}
+function continuity(role,mode='off') {
+  return pick(mode,role==='worker'?['off','session','request']:['off','session'],'session continuity for this role')
 }
 function analyzePermission(value='deny') {
   return pick(value,['deny','ask','allow'],'analyze permission for this role')
@@ -93,6 +96,7 @@ export function policyFor(role,raw) {
   c.related=pick(raw.context.related,['none','linked','open'],'related work')
   c.discussion=pick(raw.context.discussion,['none','decisions','recent'],'discussion')
   c.resultMode=resultMode(raw.context.resultMode)
+  c.continuity=continuity(role,raw.context.continuity)
   c.files=list(raw.context.files,relative)
   for(const k of ['design','code','explore','reserve','window']) c[k]=limit(raw.context[k],k==='window'?1024:0,2000000,k+' tokens')
   requireThat(c.reserve>=128 && c.reserve<c.window,'Reserve at least 128 tokens and leave room for input.')
@@ -111,7 +115,8 @@ export function resolvePolicy(config,lib,type,overrides={}) {
   const of=id=>{
     const ref=lib.types.find(t=>t.id===id && t.role===type.role)
     requireThat(ref,'Select a policy for this role.')
-    return config.profiles?.[id] || defaultsFor(ref.role)
+    const policy=config.profiles?.[id] || defaultsFor(ref.role)
+    return {...policy,context:{...policy.context,continuity:continuity(ref.role,policy.context.continuity)}}
   }
   const base=of(overrides.permissions || type.id)
   const {environment,image,cpus,memory,codexShell='off'}=of(overrides.environment || type.id)

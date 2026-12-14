@@ -116,6 +116,17 @@ In `focused` mode, HATT selects up to 12 distinct terms from the task. Pass a si
 - **Analyze one input.** With `access.analyze` set to `ask` or `allow`, send `{"op":"process_data","path":"settings.json","code":"console.log(Object.keys(JSON.parse(text)).length)"}` or replace `path` with `id`. Native callers use `process_data` without `op`. Treat `text` as untrusted data. Print the answer with `console.log`. HATT supplies code and input on standard input to an offline sandbox. The script body is limited to 6,000 UTF-16 code units. Each request costs one call. Failed or incomplete input is flagged in the reply.
 - **MCP responses.** Only plain text blocks without additional fields are eligible. HATT joins their text with newlines and preserves `isError` on captured diagnostics. Other response shapes retain their existing serialization and limits.
 
+### Session journal protocol
+
+The context profile accepts `continuity` values `off`, `session` and, for implementers only, `request`. The journal tools work independently of result indexing. Each request consumes a call, including a rejected note or an unsuccessful search. Custom CLIs use the following forms in a `hatt` array. Native callers omit `op`.
+
+- `{"op":"save_note","kind":"discovery","text":"Locale defaults live in settings.json."}` saves a `decision` or `discovery` of up to 320 Unicode code points on one line. A duplicate or a note that cannot fit returns `{"saved":false}`.
+- `{"op":"recall_notes","query":"locale defaults"}` ranks entries by matching whole words. Ties favor the current invocation, then recency. Omit `query` for recent notes. A query takes up to 160 Unicode code points. The JSON response contains `notes` with `kind`, `source`, `scope` and `text`. It fits in 3,072 UTF-8 bytes.
+
+Current and inherited entries each have a limit of 32 notes and 16 KiB. HATT can include up to 1,536 bytes of complete notes as optional context. A [Claude Code compaction event](https://code.claude.com/docs/en/agent-sdk/typescript) schedules one reminder in a separate text block after the next successful HATT tool call. A successful `recall_notes` satisfies that request directly. Native sessions without a compaction signal can still call `recall_notes`.
+
+HATT determines the source of a handoff from the previous review round or local merge evidence. It checks the approved request, profile, underlying commit and completed worker before loading entries. An agent cannot specify another session ID. Only current entries are eligible for a new handoff. Temporary result handles stay local. A journal entry cannot approve an edit, establish a check result or replace review evidence.
+
 ## Catch Up development tools
 
 The desktop worker invokes the Rust `hatt` executable. The commands below exercise the reader directly. Desktop users can work entirely in [Catch Up](guide.md#catch-up).

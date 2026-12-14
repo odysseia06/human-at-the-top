@@ -6,6 +6,11 @@ const rights={read:'Read project files',edit:'Edit code',test:'Run tests',instal
 const choices={allow:'Allow',ask:'Ask me',deny:'Deny'}
 const amounts={design:'Instructions & design',code:'Project files',explore:'Tool results',reserve:'Reserved output'}
 const resultModes={inline:'Inline',searchable:'Searchable excerpts',indexed:'Ranked search',focused:'Focused replies'}
+const sessionModes={off:'Off',session:'This session'}
+const continuityModes={...sessionModes,request:'Implementation handoff'}
+const sessionNotes='HATT can restore notes when it compacts a custom CLI’s history. Native agents can look up notes during their session.'
+const handoffNotes='HATT keeps short notes and file activity in local run logs for the next eligible worker on a repair or the next slice of the same request after a merge. A handoff requires the same profile and starting commit. Excluding discussion or selecting private revision notes turns it off. Raw tool replies stay out of the journal.'
+const journalScope='Independent reviews, reconciliation and routing run with the journal off.'
 const dataScripts='Runs agent-written JavaScript on one scoped UTF-8 file or saved text in a fresh offline MXC or Docker workspace containing just the script and input. No project mount or host fallback.'
 const limits={minutes:'Minutes per agent',calls:'Tool calls',parallel:'Concurrent agents',repairs:'Repair rounds',input:'Input tokens',output:'Output tokens',tokens:'Total tokens',usd:'Cost in USD',featureTokens:'Feature tokens',featureUsd:'Feature cost in USD'}
 const names={planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst'}
@@ -20,7 +25,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
   const types=()=>read().state.library.types
   const get=id=>{
     const p=read().state.policies[id]
-    return {codexShell:'off',...p,access:{analyze:'deny',...p?.access},context:{resultMode:'inline',...p?.context}}
+    return {codexShell:'off',...p,access:{analyze:'deny',...p?.access},context:{resultMode:'inline',continuity:'off',...p?.context}}
   }
   const chosen=()=>types().find(t=>t.id===(read().tab||read().p.config.worker.typeId)) || types()[1]
   const edit=key=>btn('control','Edit','edit','small',`data-key="${key}" aria-label="Edit ${labels[key].toLowerCase()}"`)
@@ -55,6 +60,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       <div class="allocationKey">${entries(amounts,(k,v)=>`<div><i></i>${v}<b>${n(c[k])}</b></div>`)}</div>
       <p>Warn at ${c.warn}% · Compact at ${c.compact}%</p>
       <p>Large tool replies · ${resultModes[c.resultMode]}</p>
+      <p>Session continuity · ${continuityModes[c.continuity]}</p>
       ${total>c.window?warn('Optional content may be shortened to fit.'):''}</div>
       ${section('Run budget',edit('budget'))}
       <div class="panel controlRows">${item('Runtime',Math.min(b.minutes,read().p.config.minutes)+' min')}
@@ -99,6 +105,9 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
         pair(num('Tool results','explore',c.explore)+select('Large tool replies','resultMode',resultModes,c.resultMode))+
         '<p>Choose Searchable excerpts to keep long HATT replies in memory. Ranked search finds matches across replies and files the agent chooses within its scope. The temporary index can use disk space and is deleted when the session ends. Each lookup or file added costs one tool call.</p>'+
         '<p>Choose Focused replies for automatic relevant snippets and the option to batch permitted commands. Data scripts require the separate Run data scripts permission.</p>'+
+        select('Session continuity','continuity',role==='worker'?continuityModes:sessionModes,c.continuity)+
+        '<p>The session journal is optional. '+sessionNotes+' '+journalScope+'</p>'+
+        (role==='worker'?'<p><b>Implementation handoff</b> · '+handoffNotes+'</p>':'')+
         pair(num('Warn at %','warn',c.warn)+num('Compact at %','compact',c.compact))+
         '<p>Token counts are estimates. The current request, acceptance criteria and review patch stay intact. Optional content is shortened first.</p>'+
         pair(select('Product vision','vision',modes,c.vision)+select('Architecture','architecture',modes,c.architecture)+
@@ -180,13 +189,16 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
           <p>Codex shell · ${env.environment!=='docker' && env.codexShell==='sandbox'?'Sandboxed local commands beyond the allowlist':'Off'}</p>
           <p>${n(c.window)} context · ${b.tokens?n(b.tokens)+' tokens':'No token cap'} · ${b.usd?'$'+b.usd:'No USD cap'}</p>
           <p>Large tool replies · ${resultModes[c.resultMode]}</p>
+          <p>Session continuity · ${continuityModes[c.continuity]}</p>
+          ${c.continuity==='off'?'':`<p>${sessionNotes} ${journalScope}</p>`}
+          ${c.continuity==='request'?`<p>${handoffNotes}</p>`:''}
           ${a.access.analyze==='deny'?'':c.resultMode==='focused'?'<p>'+dataScripts+'</p>':'<p>Run data scripts requires Focused replies.</p>'}
           <pre>${esc(JSON.stringify({...a,environment:env.environment,codexShell:env.codexShell,image:env.image,cpus:env.cpus,memory:env.memory,context:c,budget:b},null,2))}</pre></details>`
       }).join('')}</details>`
   }
   function logs(r) {
     if(!r.policy)return ''
-    const c=r.context,b=r.policy.budget,results=r.resultStats
+    const c=r.context,b=r.policy.budget,results=r.resultStats,journal=r.journalStats
     const ranked=['indexed','focused'].includes(r.policy.context?.resultMode)
     return `${r.waiting?'<p>Waiting for a free agent slot.</p>':''}
       <h3>${environments[r.policy.environment]} · ${r.execution==='harness'?'Native session':(r.turns||0)+' '+(r.demo?'scripted':'model')+' '+(r.turns===1?'reply':'replies')} · ${r.operations||0} of ${b.calls} tools</h3>
@@ -198,6 +210,9 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       ${r.itemId && r.before?`<p>Prior request usage · ${r.before.tokens==null?'Tokens unknown':n(r.before.tokens)+' tokens'} · ${r.before.usd==null?'Cost unknown':'$'+r.before.usd.toFixed(4)}</p>`:''}
       ${results?`<p>${ranked?resultModes[r.policy.context.resultMode]:'Searchable tool replies'} · Excerpted ${n(results.saved)} · Lookups ${n(results.lookups)}${results.ranked==null?'':` (${n(results.ranked)} ranked)`}${results.indexed==null?'':` · Indexed ${n(results.indexed)}`}${results.skipped==null?'':` · Skipped ${n(results.skipped)}`}${results.focused==null?'':` · Previews with relevant snippets ${n(results.focused)}`}<br>
         Bytes · ${ranked?'Excerpt originals':'Stored'} ${n(results.storedBytes)} · Previews ${n(results.previewBytes)} · Lookup replies ${n(results.lookupBytes)}${results.indexedBytes==null?'':` · Indexed ${n(results.indexedBytes)}`}</p>`:''}
+      ${journal?`<p>Session journal · Entries ${esc(n(journal.entries))} · Inherited ${esc(n(journal.inherited))} · Restores ${esc(n(journal.restores))} · Lookups ${esc(n(journal.lookups))} · Dropped ${esc(n(journal.dropped))}</p>`:''}
+      ${r.journal?.length?`<details><summary>Retained journal activity (${r.journal.length})</summary><p>Untrusted activity. Refer to the recorded checks and reviews for evidence.</p>
+        ${r.journal.map(entry=>`<p><b>${esc(entry.kind)}</b>${entry.source?' · '+esc(entry.source):''}</p><pre>${esc(entry.text)}</pre>`).join('')}</details>`:''}
       ${r.tools?.length?`<details><summary>Tool and permission log (${r.tools.length})</summary>${r.tools.map(t=>`<p><b>${esc(t.name)} · ${esc(t.decision)}</b> ${esc(t.detail)}</p>`).join('')}</details>`:''}
       <details><summary>Frozen run settings</summary><pre>${esc(JSON.stringify(r.policy,null,2))}</pre></details>`
   }

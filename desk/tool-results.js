@@ -114,7 +114,7 @@ const indexedInspect={...inspectTool,
   inputSchema:{...inspectTool.inputSchema,properties:{...inspectTool.inputSchema.properties,
     offset:{type:'integer',minimum:0}}}}
 
-export function resultSession(signal,mode='searchable',task='') {
+export function resultSession(signal,mode='searchable',task='',onSaved) {
   const results=new Map()
   const counts={saved:0,lookups:0,storedBytes:0,previewBytes:0,lookupBytes:0}
   let used=0, closed=signal.aborted
@@ -196,6 +196,7 @@ export function resultSession(signal,mode='searchable',task='') {
       used+=content.length+ENTRY_OVERHEAD
     }
     counts.saved++
+    onSaved?.(id,source,flags)
     if(excerpt.focus)counts.focused++
     counts.storedBytes+=size
     counts.previewBytes+=previewBytes
@@ -250,6 +251,7 @@ export function resultSession(signal,mode='searchable',task='') {
     const text=textFile(scope.dir,path,scope.policy)
     const id=randomUUID()
     if(!store(id,text,path,'utf8',{failed:false,truncated:false}))throw Error('Session index full. Use read or search instead.')
+    onSaved?.(id,path,{failed:false,truncated:false})
     return JSON.stringify({kind:'indexed',id,source:path,lines:text.split('\n').length})
   }
   return {present,inspect,request,tools,indexed,focused,close,stats:()=>({...counts}),...(focused?{snapshot}:{})}

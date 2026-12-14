@@ -12,6 +12,7 @@ import {Meter,estimate} from './meter.js'
 import {inspectPatch,assemble} from './context.js'
 import {runNative} from './native.js'
 import {resultSession} from './tool-results.js'
+import {journalGuide,recordOperation,startJournal} from './continuity.js'
 import {canAnalyze,captureLimit,checkFocus,commandReply,mcpReply,processData} from './focused-tools.js'
 
 export async function authorize(desk,p,spawn,policy,key,detail,signal,meter) {
@@ -50,7 +51,7 @@ export async function authorize(desk,p,spawn,policy,key,detail,signal,meter) {
   }
 }
 
-function guide({policy,phase,config,results},remaining,batchError) {
+function guide({policy,phase,config,results,journal,sharing},remaining,batchError) {
   const work=phase==='work'
   const check=work && config.check.length
     ? '\nHATT runs the required check on the committed patch after your final reply. You can finish without requesting it. Never claim an unobserved result.'
@@ -64,6 +65,10 @@ function guide({policy,phase,config,results},remaining,batchError) {
     {op:'search',text:'literal string',prefix:'src/'}]
   if(results)options.push({op:'inspect_result',id:'excerpt id',find:'optional literal',line:1})
   let lookup=results?'\nFor an excerpt, inspect_result reads a saved snapshot. Omit find to page by line. Use next as line to continue. Truncated output may omit matches. Each lookup costs one call.':''
+  if(journal) {
+    options.push({op:'save_note',kind:'discovery',text:'one line'},{op:'recall_notes',query:'optional words'})
+    lookup+='\n'+journalGuide(sharing)
+  }
   if(results?.indexed) {
     options.push({op:'index_file',path:'listed file'},{op:'search_results',query:'plain words'})
     lookup+='\nIndex a scoped file with index_file. search_results ranks passages across files you indexed and captured HATT replies in this session. Use 1–12 words, all required. Pass next as start for more hits. For inspect_result use the hit id and snapshot line, optionally offset. To continue a long line pass nextOffset as offset and next as line.'
@@ -174,6 +179,7 @@ async function operate(ctx,op,capture) {
     requireThat(phase==='work','Read-only task. File edits are disabled.')
     await permission('edit',JSON.stringify(op))
     applyEdit(dir,policy,files,op)
+    if(!ctx.gateway)ctx.journal?.record('edit',op.op+' · '+name)
     return 'Applied '+op.op+' in '+name
   }
   requireThat(Number.isInteger(index) && index>=0,'Use a configured tool index.')
@@ -223,7 +229,7 @@ export async function runAgent(desk,p,item,call,spawn) {
   const timeout=AbortSignal.timeout(minutes*60000)
   const signal=AbortSignal.any([call.signal,timeout])
   const permission=(key,detail,active=signal)=>authorize(desk,p,spawn,policy,key,detail,active,meter)
-  let gateway,answer,results
+  let gateway,answer,results,journal,link
   try {
     meter.publish({waiting:false})
     meter.check(1)
@@ -250,11 +256,14 @@ export async function runAgent(desk,p,item,call,spawn) {
     if(managed)gateway=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-model-')))
     const files=new Set(await manifest(dir,policy,signal))
     if(p.demo && phase==='work') requireThat(files.has('daybook.mjs') && files.has('daybook.test.mjs'),'Daybook needs both example files.')
+    const task=[call.slice,call.focus,item.question,item.title,item.details].filter(Boolean).join(' ')
+    if(managed)({journal,link}=startJournal(desk,p,item,call,signal,task))
     if(managed && phase!=='route' && budget.calls>=2 && ['searchable','indexed','focused'].includes(context.resultMode)) {
-      const task=[call.slice,call.focus,item.question,item.title,item.details].filter(Boolean).join(' ')
-      results=resultSession(signal,context.resultMode,task)
+      const remember=journal && ((id,source,flags)=>journal.record(flags.failed?'failure':'discovery',
+        'inspect_result '+id+(flags.truncated?' (truncated)':'')+' · '+source,{local:true}))
+      results=resultSession(signal,context.resultMode,task,remember)
     }
-    const ctx={...call,dir,signal,policy,files,permission,setup:[],home:desk.home,results}
+    const ctx={...call,dir,signal,policy,files,permission,setup:[],home:desk.home,results,journal,sharing:!!link}
     if(managed)meter.publish({isolation:'mxc'})
     await inspectPatch(ctx,policy)
     if(managed && config[role].tool!=='custom')
@@ -308,16 +317,29 @@ export async function runAgent(desk,p,item,call,spawn) {
         meter.publish({operations:total})
         if(['list','read','search'].includes(op.op))meter.tool(op.op,String(op.path||op.text||op.prefix||''),'allow')
         let value
-        if(['inspect_result','index_file','search_results'].includes(op.op)) {
-          requireThat(results?.tools.some(tool=>tool.name===op.op),'Result lookup is disabled.')
+        if(['inspect_result','index_file','search_results','save_note','recall_notes'].includes(op.op)) {
+          const notes=op.op==='save_note' || op.op==='recall_notes'
+          const store=notes?journal:results
+          requireThat(store?.tools.some(tool=>tool.name===op.op),notes?'Session journal is disabled.':'Result lookup is disabled.')
           const {op:_,...args}=op
           meter.tool(op.op,op.op==='index_file' && typeof args.path==='string'?args.path.slice(0,1024):'','requested')
           try {
-            value=results.request(op.op,args,ctx)
+            value=store.request(op.op,args,ctx)
+            recordOperation(journal,op)
           } catch(error) {
+            recordOperation(journal,op,true)
             value=JSON.stringify({error:error.message})
           }
-        } else value=await operate(ctx,op)
+        } else {
+          const capture={}
+          try {
+            value=await operate(ctx,op,capture)
+            recordOperation(journal,op,capture.remoteFailed)
+          } catch(error) {
+            recordOperation(journal,op,true)
+            throw error
+          }
+        }
         const entry=JSON.stringify({request:op,result:value})
         explored+=estimate(entry)
         requireThat(explored<=context.explore,'Exploration limit reached. Narrow the task or increase exploration tokens.')
@@ -336,8 +358,11 @@ export async function runAgent(desk,p,item,call,spawn) {
     throw error
   } finally {
     results?.close()
+    const retained=link && !signal.aborted?journal.snapshot():null
+    journal?.close()
     desk.slots.delete(spawn.id)
     if(gateway)rmSync(gateway,{recursive:true,force:true,maxRetries:3})
     if(results?.indexed || results?.stats().saved)meter.publish({resultStats:results.stats()})
+    if(journal)meter.publish({journalStats:journal.stats(),...(retained?{journal:retained,journalLink:link}:{})})
   }
 }

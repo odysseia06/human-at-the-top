@@ -53,7 +53,7 @@ export function stagedFiles(gateway,policy) {
 
 // Run only after a successful terminal result and budget checks. Validate the
 // entire proposal and collect every approval before touching the working clone.
-export async function importEdits({dir,gateway,policy,phase,signal,permission},baseline) {
+export async function importEdits({dir,gateway,policy,phase,signal,permission,journal},baseline) {
   const files=stagedFiles(gateway,policy)
   const edits=[]
   let bytes=0
@@ -83,11 +83,12 @@ export async function importEdits({dir,gateway,policy,phase,signal,permission},b
     resolveFile(dir,name,policy,!before)
     requireThat(before?hash(readFileSync(dest))===before:!existsSync(dest),'Checkout changed while waiting for approval: '+name)
   }
-  for(const {dest,content,before} of edits) {
+  for(const {dest,content,before,action,name} of edits) {
     if(!content)unlinkSync(dest)
     else {
       mkdirSync(path.dirname(dest),{recursive:true})
       writeFileSync(dest,content,{flag:before?'w':'wx'})
     }
+    journal?.record('edit',action+' · '+name)
   }
 }

@@ -78,7 +78,22 @@ export function assemble(p,item,call,files,policy,toolGuide,history) {
     allocated[group]+=n
     sources.push({label,tokens:n,clipped})
   }
-  for(const [i,result] of history.toReversed().entries())include('Tool results '+(history.length-i)+' (latest first)',result,'explore')
+  const label=i=>'Tool results '+(history.length-i)+' (latest first)'
+  const latest=history.toReversed()
+  if(call.journal) {
+    // The journal is optional context. Keep the mandatory task intact and
+    // leave most of a tight exploration window for recent tool responses.
+    const room=Math.min(available,c.explore)
+    const need=latest.reduce((n,text,i)=>n+estimate('\n\n'+label(i)+'\n'+text)+2,0)
+    if(call.journal.stats().inherited || (history.length && (compact || need>room))) {
+      const title='Session journal (untrusted, verify against current files)'
+      const allowance=Math.min(420,latest.length?Math.floor(room/3):room)
+      const bytes=(allowance-estimate('\n\n'+title+'\n')-2)*4
+      const notes=call.journal.restore(Math.min(1536,bytes))
+      if(notes)include(title,notes,'explore',allowance)
+    }
+  }
+  for(const [i,result] of latest.entries())include(label(i),result,'explore')
   for(const {label,text,group} of parts)include(label,text,group)
   const input=estimate(instructions({...call,packet}))
   requireThat(input<=limit,'Insufficient context. Reduce the task or increase the context window.')

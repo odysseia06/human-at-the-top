@@ -77,7 +77,7 @@ export async function processData(ctx,op,capture) {
 export function mcpReply(ctx,op,server,result,capture) {
   const serialized=JSON.stringify(result)
   const original=serialized.slice(0,16000)
-  if(ctx.results?.focused && capture)capture.remoteFailed=result.isError===true
+  if((ctx.results?.focused || ctx.journal) && capture)capture.remoteFailed=result.isError===true
   if(!ctx.results?.focused || !Array.isArray(result.content) ||
     !Object.keys(result).every(key=>key==='content' || key==='isError') ||
     (result.isError!==undefined && typeof result.isError!=='boolean') ||

@@ -75,6 +75,10 @@ export class SpawnLog {
   list(project) {
     return this.db.prepare('SELECT id,data FROM spawns WHERE project=? ORDER BY id DESC').all(project).map(r=>this.describe(r))
   }
+  metadata(project,id) {
+    const row=this.db.prepare('SELECT id,data FROM spawns WHERE project=? AND id=?').get(project,id)
+    return row && this.describe(row)
+  }
   get(project,id) {
     const row=this.db.prepare('SELECT id,data,prompt,reply FROM spawns WHERE project=? AND id=?').get(project,id)
     requireThat(row,'No such agent in this project.')

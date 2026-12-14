@@ -109,6 +109,22 @@ Use **Test Docker** to run a diagnostic with the local `node:24.17.0-bookworm-sl
 
 **Budget** sets wall time, concurrency, tool calls, repair rounds, input, output, cumulative tokens and USD. The orchestrator's request limits include prior planning, assignment, workers, reviews, repairs, retries and subsequent slices. Usage ceilings are checked between replies and can be exceeded by one call. An active limit stops the run if its metric is unavailable. Zero token and USD limits leave those metrics uncapped. Configure USD per million input and output tokens on connections for estimates when provider cost is absent. Claude also receives the remaining USD allowance. A subscription bill may differ.
 
+### Session continuity
+
+Open **Agents → Run controls**, choose the agent type and edit **Context window**. Set **Session continuity** and select **Save context**. This setting works with any tool reply mode. The agent needs at least one tool call.
+
+| Mode | What the agent can recover |
+| --- | --- |
+| **Off** (default) | No journal. Existing profiles keep their current behavior. |
+| **This session** | Short decisions, discoveries, file activity, failures and active result IDs from this invocation. The journal expires when the invocation ends. |
+| **Implementation handoff** | The same features plus an eligible previous implementer’s notes and file activity. Only implementer types offer this setting. |
+
+For example, an implementer can record where a fallback setting is defined. A repair can use that note to find the file again. Each explicit save or lookup costs one tool call. When HATT compacts a custom CLI’s history, it can restore relevant notes within the available context budget. Native agents can request notes. If Claude Code reports compaction, HATT can include a reminder with the next successful HATT tool reply.
+
+**Handoffs** follow one approved request. HATT looks only at the preceding worker on the same patch during a repair, or the final worker from the immediately preceding slice after you merge it. The starting commit, branch, approved plan, agent type, connection and profile must match. A fresh retry starts a new chain. Excluding discussion or selecting private revision notes disables handoff. Routing, reconciliation and both independent reviews always run without a journal.
+
+**Run log** shows journal activity and any retained handoff entries. HATT keeps those entries locally with the run. It does not automatically forward earlier prompts, tool output, scripts, result IDs or review findings. Agents write their own notes, so treat them as leads and verify them against current files. Keep sensitive information out of notes. Text included in prompts or responses can remain in the run log even in **This session** mode.
+
 ### Searchable tool replies
 
 Open **Agents → Run controls**, select an agent type and edit **Context window**. Choose a mode under **Large tool replies** and select **Save context**. The setting applies to future sessions. Set a budget of at least two tool calls to enable any search mode.

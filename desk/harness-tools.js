@@ -4,6 +4,7 @@ import {once} from 'node:events'
 import {stagedFiles} from './staging.js'
 import {requireThat} from './process.js'
 import {isolated} from './isolation.js'
+import {recordOperation} from './continuity.js'
 import {batchOperations,batchTool,canAnalyze,captureLimit,checkCommand,checkDataSource,checkFocus,
   commandReply,dataTool,focusField,shellInput} from './focused-tools.js'
 import path from 'node:path'
@@ -23,7 +24,7 @@ function failureReply(ctx,name,capture,fallback,focus) {
 
 // Expose permitted operations as actual CLI tools. A bad argument becomes
 // a recoverable tool result inside the same conversation.
-export function harnessTools({config,role,phase,policy,results}) {
+export function harnessTools({config,role,phase,policy,results,journal}) {
   const tools=[]
   if(!policy.budget.calls || phase==='route')return tools
   const text={type:'string'}, write=phase==='work'
@@ -56,6 +57,7 @@ export function harnessTools({config,role,phase,policy,results}) {
   if(canAnalyze({policy,results}))tools.push(dataTool)
   if(results && (results.indexed || tools.some(t=>['list','search','command','web','test','install'].includes(t.name))))
     tools.push(...results.tools)
+  if(journal)tools.push(...journal.tools)
   return tools
 }
 
@@ -91,16 +93,23 @@ export async function openTools(ctx,tools,operate,count) {
   async function call(params,reserved=0) {
     const name=params?.name
     const scoped={...base,remaining:()=>ctx.remaining()-queued-reserved}
-    let capture
+    let capture,attempt
     try {
       signal.throwIfAborted()
       const args=params?.arguments??{}
       const tool=tools.find(t=>t.name===name)
       requireThat(tool,'Unknown or disabled tool.')
+      if(ctx.journal?.tools.includes(tool)) {
+        count(name,'')
+        return {content:[{type:'text',text:ctx.journal.request(name,args)}]}
+      }
       if(ctx.results?.tools.includes(tool)) {
         count(name,name==='index_file' && typeof args.path==='string'?args.path.slice(0,1024):'')
+        attempt={op:name,path:args.path}
         if(name==='index_file')scoped.files=stagedFiles(ctx.gateway,ctx.policy)
-        return {content:[{type:'text',text:ctx.results.request(name,args,scoped)}]}
+        const text=ctx.results.request(name,args,scoped)
+        recordOperation(ctx.journal,attempt)
+        return {content:[{type:'text',text}]}
       }
       const schema=tool.inputSchema
       requireThat(args && typeof args==='object' && !Array.isArray(args) && Object.keys(args).every(k=>Object.hasOwn(schema.properties,k)) &&
@@ -110,8 +119,10 @@ export async function openTools(ctx,tools,operate,count) {
       if(name==='run_batch')return await batch(args)
       const op={...args,op:name}
       count(name,op.path||op.prefix||'')
+      attempt=op
       scoped.files=stagedFiles(ctx.gateway,ctx.policy)
-      if(ctx.results && ['command','test','install','process_data','mcp'].includes(name))capture={}
+      if((ctx.results && ['command','test','install','process_data','mcp'].includes(name)) ||
+        (ctx.journal && name==='mcp'))capture={}
       if(name==='command') {
         requireThat(hasShell(ctx.policy),'Command access disabled.')
         checkCommand(op.command)
@@ -122,8 +133,10 @@ export async function openTools(ctx,tools,operate,count) {
         return {content:[{type:'text',text:reply}]}
       }
       const result=await operate(scoped,op,capture)
+      recordOperation(ctx.journal,op,capture?.remoteFailed)
       return {content:[{type:'text',text:String(result)}],...(capture?.remoteFailed?{isError:true}:{})}
     } catch(error) {
+      if(attempt)recordOperation(ctx.journal,attempt,true)
       const text=failureReply(scoped,name,capture,String(error?.message??error).slice(0,3000),params?.arguments?.focus)
       return {isError:true,content:[{type:'text',text}]}
     }
@@ -152,7 +165,15 @@ export async function openTools(ctx,tools,operate,count) {
         // Already queued requests may consume the last available lookup.
         const cost=queuedCalls(params)
         queued+=cost
-        sequence=sequence.then(()=>{queued-=cost;return call(params)})
+        sequence=sequence.then(async()=>{
+          queued-=cost
+          const reply=await call(params)
+          if(!reply.isError && !signal.aborted) {
+            const reminder=ctx.afterCompact?.(params.name)
+            if(reminder)reply.content.push({type:'text',text:reminder})
+          }
+          return reply
+        })
         return respond(await sequence)
       }
       send(200,{jsonrpc,id,error:{code:-32601,message:'Unknown method'}})

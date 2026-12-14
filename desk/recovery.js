@@ -12,7 +12,7 @@ const reviewers = ['planner', 'reviewer']
 const digest = value => createHash('sha256').update(JSON.stringify(value, (_, entry) =>
   entry && typeof entry === 'object' && !Array.isArray(entry) ?
     Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) : entry)).digest('hex')
-const harnessFiles = ['agents', 'context', 'desk', 'harness-tools', 'isolation', 'meter', 'native', 'policy',
+const harnessFiles = ['agents', 'context', 'continuity', 'desk', 'harness-tools', 'isolation', 'journal', 'meter', 'native', 'policy',
   'process', 'recovery', 'runner', 'sandbox', 'staging', 'workflow']
 // The same run may be reopened by a different packaged build.
 const harness = digest([process.version, process.platform, process.arch,

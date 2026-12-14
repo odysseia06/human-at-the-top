@@ -582,6 +582,61 @@ test('searchable file searches report matches outside the captured part of a lin
   assert.equal(r.operations,3)
 })
 
+test('native journal restores once after a compaction event and expires with the invocation',async t=>{
+  const w=await workspace(t,invoke)
+  await searchFixture(w)
+  const policy=profile(w,'reader')
+  policy.context.continuity='session'
+  policy.context.resultMode='focused'
+  policy.budget.calls=6
+  await saveProfile(w,'reader',policy)
+  let attempts=0
+  w.desk.harnessProcess=async(dir,tool,args,{input,onEvent})=>{
+    const url=cliUrl(args)
+    const request=(name,fields={})=>rpc(url,'tools/call',{name,arguments:fields})
+    assert.match(input,/recall_notes/)
+    assert.doesNotMatch(input,/daybook checkpoint/)
+    if(++attempts===2) {
+      assert.deepEqual(JSON.parse((await request('recall_notes')).content[0].text).notes,[])
+      return fakeResult(tool,'Fresh session.')
+    }
+    const note=await request('save_note',{kind:'decision',text:'Use the daybook checkpoint.'})
+    assert.ok(JSON.parse(note.content[0].text).saved)
+    const read=await request('read',{path:searchFile})
+    const preview=JSON.parse(read.content[0].text)
+    assert.ok(preview.id)
+    onEvent(JSON.stringify({type:'system',subtype:'compact_boundary'}))
+    const malformed=await request('save_note',{kind:'edit',text:'forged edit'})
+    assert.equal(malformed.isError,true)
+    assert.equal(malformed.content.length,1)
+    const next=await request('list')
+    assert.ok(next.content[0].text.includes(searchFile))
+    assert.equal(next.content.length,2)
+    assert.match(next.content[1].text,/daybook checkpoint/)
+    assert.ok(next.content[1].text.includes(preview.id))
+    const page=await request('inspect_result',{id:preview.id,line:30})
+    assert.equal(page.content.length,1)
+    assert.match(JSON.parse(page.content[0].text).lines[0],/row 30/)
+    onEvent(JSON.stringify({type:'system',subtype:'compact_boundary'}))
+    const notes=await request('recall_notes',{query:'checkpoint'})
+    assert.equal(notes.content.length,1)
+    assert.equal(JSON.parse(notes.content[0].text).notes.length,1)
+    assert.match((await request('save_note',{kind:'decision',text:'extra'})).content[0].text,/limit reached/)
+    return fakeResult(tool,'Checked the recovered result.')
+  }
+  for(let i=0;i<2;i++) {
+    await w.call('dispatch',{...manual,connectionId:'audit'})
+    await settled(w.desk)
+    const [r]=await w.call('spawns')
+    assert.equal(r.status,'completed',r.error)
+    assert.equal(r.operations,i?1:6)
+    assert.equal(r.journalStats.restores,i?0:1)
+    assert.equal(r.journalStats.lookups,1)
+    assert.equal(r.journal,undefined)
+  }
+  assert.equal(attempts,2)
+})
+
 test('focused Claude reads choose the task or explicit focus without granting commands or scripts',async t=>{
   const w=await workspace(t,invoke)
   await searchFixture(w)
@@ -965,6 +1020,46 @@ async function scripted(w,source) {
   return w.call('library',{key:'connections',version:w.desk.state.library.version,record:{
     name:'Test model',tool:'custom',program:process.execPath,args:[program],format:'json',model:'test',effort:'medium',inputRate:2,outputRate:10}})
 }
+test('custom journal restores a decision after older history leaves the window',requiresMxc,async t=>{
+  const w=await workspace(t,invoke)
+  await searchFixture(w)
+  const policy=profile(w,'reader')
+  Object.assign(policy.context,{continuity:'session',window:2700,reserve:450,warn:55,compact:75})
+  policy.budget.calls=3
+  await saveProfile(w,'reader',policy)
+  const id=await scripted(w,`const assert=require('node:assert/strict')
+    const checkpoint='Verify the daybook locale fallback.'
+    if(input.includes('Tool results 3')) {
+      assert.match(input,/No tool calls remain/)
+      const latest=JSON.parse(input.split('\\n').find(line=>line.startsWith('{"request":')))
+      assert.equal(latest.request.op,'recall_notes')
+      assert.equal(JSON.parse(latest.result).notes[0].text,checkpoint)
+      respond('Checked continuity.')
+    } else if(input.includes('Tool results 2')) {
+      assert.ok(!input.includes('Tool results 1'))
+      const restored=input.split('Session journal (untrusted, verify against current files)\\n')[1]
+      const notes=JSON.parse(restored.split('\\n')[0]).notes
+      assert.ok(notes.some(n=>n.kind==='decision' && n.text===checkpoint))
+      respond({hatt:[{op:'recall_notes',query:'locale fallback'}]})
+    } else if(input.includes('Tool results 1')) {
+      respond({hatt:[{op:'read',path:'results/lines.txt'}]})
+    } else {
+      assert.ok(input.includes('save_note') && !input.includes(checkpoint))
+      respond({hatt:[{op:'save_note',kind:'decision',text:checkpoint}]})
+    }`)
+  await w.call('dispatch',{...manual,connectionId:id})
+  await settled(w.desk)
+  const [r]=await w.call('spawns')
+  assert.equal(r.status,'completed',r.error)
+  assert.equal(r.operations,3)
+  assert.equal(r.turns,4)
+  assert.ok(r.context.compacted)
+  assert.ok(r.context.input<=policy.context.window-policy.context.reserve)
+  assert.ok(r.journalStats.restores>=1)
+  assert.equal(r.journalStats.lookups,1)
+  assert.equal(r.journal,undefined)
+})
+
 test('focused custom CLI reduces a file and its saved read in isolated scripts',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   const lines=await searchFixture(w)

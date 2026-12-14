@@ -298,7 +298,7 @@ export class Desk {
       if(agentName)item.preferredWorker=agentName
       applyPlan(item,{design:task,slices:[{title,criteria:task}]})
       item.slices[0].id=randomUUID()
-      Object.assign(item,{status:'queued',config,approvedProjectSettings:reviewSettings(p),approvedPlanRevision:item.planRevision})
+      Object.assign(item,{status:'queued',config,implementationId:randomUUID(),approvedProjectSettings:reviewSettings(p),approvedPlanRevision:item.planRevision})
       event(item,'owner','Approved a single implementation task with independent review.')
       this.save()
       this.pump(p)
@@ -557,7 +557,7 @@ export class Desk {
         const config=this.assignment(p,input)
         const approvedPlanRevision=planRevision(item)
         markPlanRead(item,approvedPlanRevision)
-        Object.assign(item,{status:'queued',config,error:'',approvedProjectSettings:reviewSettings(p),approvedPlanRevision})
+        Object.assign(item,{status:'queued',config,error:'',implementationId:randomUUID(),approvedProjectSettings:reviewSettings(p),approvedPlanRevision})
         for(const slice of item.slices)slice.id??=randomUUID()
         event(item,'owner','Approved the plan and run settings.')
       } else if(action==='resolveReview' && ['blocked','ready'].includes(item.status)) {
@@ -580,7 +580,7 @@ export class Desk {
         delete item.revisionNotes
         item.retryAdvice=interruptedRepair(item)
         if (item.run) event(item,'system','Prior checkout retained at ' + item.run.dir, {head:item.run.head})
-        Object.assign(item, { status:'queued', stage:'', run:null, resume:null,config, error:'',
+        Object.assign(item, { status:'queued', stage:'', run:null, resume:null,config, error:'',implementationId:randomUUID(),
           approvedProjectSettings:reviewSettings(p) })
         event(item,'owner','Approved a new run. ' + item.guidance)
       } else if (action === 'cancel' && ['plan','inbox','ready','queued','blocked'].includes(item.status)) {
