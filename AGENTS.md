@@ -10,7 +10,7 @@ Start with [the product brief](PRODUCT.md) for intent, [the user guide](docs/gui
 | --- | --- | --- |
 | Board, request views or agent settings | `web/app.js`, `web/workspace.js`, `web/roster.js` | `desk/desk.js` dispatch and the corresponding view data |
 | Queue, checks, review or merge | `desk/workflow.js`, `desk/recovery.js` | `desk/convergence.js`, `desk/test/recovery.test.js` |
-| Agent sessions, file access or budgets | `desk/runner.js`, `desk/native.js`, `desk/policy.js` | `desk/isolation.js`, `desk/staging.js`, `desk/sandbox.js`, `desk/meter.js` |
+| Agent sessions, file access or budgets | `desk/runner.js`, `desk/native.js`, `desk/policy.js` | `desk/isolation.js`, `desk/backends.js`, `desk/harnesses.js`, `desk/staging.js`, `desk/sandbox.js`, `desk/meter.js` |
 | Catch Up and shipped evidence | `desk/history.js`, `desk/shipment.js`, `src/app.rs` | `src/git_reader/`, `src/store.rs`, `tests/`, `web/shipment.js` |
 | App log or inspection | `desk/app-log.js`, `desk/inspect.js` | `desk/redact.js`, `desktop/src/main.rs`, `desk/test/app-log.test.js` |
 | Desktop lifecycle or packaging | `desktop/src/main.rs`, `desk/desktop.js`, `desktop/package.mjs` | `desk/local.js`, `desk/server.js`, `desk/test/desktop.test.js` |

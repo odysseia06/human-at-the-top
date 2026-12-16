@@ -1,110 +1,66 @@
 import {existsSync,lstatSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
 import path from 'node:path'
-import {homedir,tmpdir} from 'node:os'
+import {tmpdir} from 'node:os'
 import {executable,linux,localSandbox,requireThat,run,windows} from './process.js'
 import {stageFiles} from './staging.js'
 import {manifest} from './sandbox.js'
 import {seedRustCache} from './witness-rust-cache.js'
+import {backends,systemEnv} from './backends.js'
+import {harnesses} from './harnesses.js'
+export {accountEnvironment,codexHome,hasLogin,loginNeeded,signIn} from './harnesses.js'
 
-const domains={
-  codex:['chatgpt.com','auth.openai.com','api.openai.com','ws.chatgpt.com'],
-  claude:['api.anthropic.com','platform.claude.com','claude.ai']
-}
-const system=/^(PATH|SystemRoot|WINDIR|COMSPEC|USERPROFILE|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|APPDATA|PATHEXT|TEMP|TMP|LANG|ProgramFiles|ProgramData)$/i
-const systemEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([k])=>system.test(k)))
-// Codex needs these to open the sign-in page in a Linux desktop session.
-const session=/^(HOME|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE|XDG_DATA_DIRS|DBUS_SESSION_BUS_ADDRESS|BROWSER)$/
-export const codexHome=home=>path.join(home,'codex-account')
-export function hasLogin(home) {
-  const dir=codexHome(home),file=path.join(dir,'auth.json')
-  try {return lstatSync(dir).isDirectory() && lstatSync(file).isFile()}
-  catch {return false}
-}
-export function accountEnvironment(home) {
-  const dir=codexHome(home)
-  mkdirSync(dir,{recursive:true})
-  requireThat(realpathSync.native(dir)===dir,'HATT account storage must be a local directory without links.')
-  return {...systemEnv(),CODEX_HOME:dir,NO_COLOR:'1'}
-}
-export const loginNeeded='Sign in to HATT’s separate Codex account under Agents → Connections first.'
-
-// Only the official, user-triggered login and account reader run outside the sandbox.
-// Neither receives a project path, agent prompt or user-supplied arguments.
-export async function signIn(home) {
-  const environment=accountEnvironment(home)
-  if(linux)Object.assign(environment,Object.fromEntries(Object.entries(process.env).filter(([k])=>session.test(k))))
-  await run(environment.CODEX_HOME,'codex',['-c','cli_auth_credentials_store="file"','login'],
-    {environment,seconds:360,max:64000})
-  requireThat(hasLogin(home),loginNeeded)
+// What one kind of program may reach besides the workspace and scratch.
+function access(kind,{binary,harness:prepared,script,goRoot,rustRoots=[]},paths) {
+  const harness=harnesses[kind]
+  if(harness)return {...harness.sandbox(prepared,binary,paths),network:{hosts:harness.domains}}
+  const read=[binary]
+  if(kind==='go')read.push(goRoot)
+  if(kind==='rust')read.push(...rustRoots)
+  if(kind==='custom' && script)read.push(script)
+  return {read,write:[],environment:{},network:null}
 }
 
-const table=values=>'{'+Object.entries(values).map(([key,value])=>JSON.stringify(key)+'='+JSON.stringify(value)).join(',')+'}'
-export function sandboxArgs({kind,binary,scratch,account,login,script,goRoot,rustRoots=[],support=[],command=[binary],write}) {
-  const roots={':minimal':'read',':workspace_roots':write?'write':'read',[scratch]:'write'}
-  if(kind==='codex') {
-    roots[path.dirname(binary)]='read'
-    roots[account]='write'
-  }else {
-    roots[binary]='read'
-    if(kind==='go')roots[goRoot]='read'
-    if(kind==='rust')for(const root of rustRoots)roots[root]='read'
-    if(kind==='claude' && login)roots[login]='read'
-    if(kind==='custom' && script)roots[script]='read'
+const goEnvironment=(goRoot,temp,paths)=>({HOME:temp,USERPROFILE:temp,LOCALAPPDATA:temp,APPDATA:temp,
+  GOROOT:goRoot,GOENV:'off',GOFLAGS:'',GOTOOLCHAIN:'local',GOWORK:'off',GOPROXY:'off',GOSUMDB:'off',
+  CGO_ENABLED:'0',GOTMPDIR:temp,GOPATH:paths.join(temp,'go'),GOCACHE:paths.join(temp,'go-cache'),
+  GOMODCACHE:paths.join(temp,'go-modcache'),GOTELEMETRYDIR:paths.join(temp,'go-telemetry')})
+
+function rustEnvironment(tools,scratch,temp,paths) {
+  const homeRoot=paths.parse(temp).root
+  const env={PATH:tools.path.join(paths.delimiter),HOME:temp,USERPROFILE:temp,LOCALAPPDATA:temp,APPDATA:temp,
+    HOMEDRIVE:homeRoot.slice(0,2),HOMEPATH:temp.slice(2),CARGO_HOME:paths.join(scratch,'cargo-home'),RUSTUP_HOME:paths.join(scratch,'rustup'),
+    CARGO_TARGET_DIR:paths.join(scratch,'target'),CARGO_NET_OFFLINE:'true',CARGO_TERM_COLOR:'never',CARGO_INCREMENTAL:'0',RUST_BACKTRACE:'0',
+    HATT_RUST_TEMP:temp,RUSTC:tools.rustc,RUSTDOC:paths.join(paths.dirname(tools.rustc),'rustdoc.exe')}
+  if(tools.linker)Object.assign(env,{[tools.linkerEnv]:tools.linker,LIB:tools.libraries.join(paths.delimiter),
+    INCLUDE:tools.includes.join(paths.delimiter)})
+  return env
+}
+
+// The launcher command for one program, from host state that isolated() resolved.
+// Pure: pass another backend and path module to check a different platform.
+export function launchPlan({backend,paths=path,env={},node,launcher,scratch,kind='command',named,binary,args=[],write=false,
+  endpoint,harness,script,goRoot,rust,rustScript}) {
+  const temp=paths.join(scratch,'temp')
+  const allowed=access(kind,{binary,harness,script,goRoot,rustRoots:rust?.roots},paths)
+  if(kind==='go')Object.assign(allowed.environment,goEnvironment(goRoot,temp,paths))
+  if(kind==='rust') {
+    Object.assign(allowed.environment,rustEnvironment(rust,scratch,temp,paths))
+    args=['-e',rustScript,'--',rust.cargo,...args]
   }
-  for(const file of support)roots[file]??='read'
-  const hosts=domains[kind]
-  // Codex's plain offline mode on Linux rejects the socket calls Node makes on
-  // its own stdio, so nested test output disappears. A private network namespace
-  // whose proxy allows no destination keeps the output and stays offline.
-  const offline=linux && !['go','rust'].includes(kind)?['--enable','network_proxy','-c','permissions.hatt.network.enabled=true',
-    '-c','permissions.hatt.network.allow_local_binding=false','-c','permissions.hatt.network.domains={}']:
-    ['-c','permissions.hatt.network.enabled=false']
-  const network=hosts?['--enable','network_proxy','-c','permissions.hatt.network.enabled=true',
-    '-c','permissions.hatt.network.allow_local_binding=true',
-    '-c','permissions.hatt.network.domains='+table(Object.fromEntries([...hosts,'127.0.0.1'].map(h=>[h,'allow'])))]:offline
-  return ['sandbox','--include-managed-config','-P','hatt','-c','windows.sandbox="mxc"',
-    '-c','permissions.hatt.filesystem='+table(roots),...network,'--',...command]
+  const program=harnesses[kind]?[binary]:backend.program(named,binary)
+  return backend.launch({...allowed,launcher,scratch,state:paths.join(scratch,'launcher'),temp,writable:write,
+    network:allowed.network && {...allowed.network,endpoint},command:[...program,...args]},{env,node})
 }
 
-// Linux gives each sandbox its own loopback. Listen there on HATT's tool port
-// and forward requests through the managed proxy, then run the CLI unchanged.
-const toolRelay=`
-const http=require('node:http')
-const {spawn}=require('node:child_process')
-const [port,binary,...args]=process.argv.slice(1)
-const proxy=new URL(process.env.HTTP_PROXY)
-const server=http.createServer((req,res)=>{
-  const out=http.request({host:proxy.hostname,port:proxy.port,method:req.method,headers:req.headers,agent:false,
-    path:'http://127.0.0.1:'+port+req.url},reply=>{
-    res.writeHead(reply.statusCode,reply.headers)
-    reply.pipe(res)
-  })
-  out.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()})
-  res.on('close',()=>out.destroy())
-  req.pipe(out)
-})
-server.on('error',error=>{console.error('HATT tool relay: '+error.message);process.exit(125)})
-server.listen(Number(port),'127.0.0.1',()=>{
-  const child=spawn(binary,args,{stdio:'inherit'})
-  child.on('error',error=>{console.error('HATT tool relay: '+error.message);process.exit(125)})
-  child.on('close',code=>process.exit(code??125))
-})`
-
-// One Linux binary can serve several commands and choose by the name it was
-// started with. Resolving the link alone could run a different program.
-function linuxCommand(file,binary) {
-  const named=executable(file)
-  const name=path.basename(named)
-  requireThat(path.basename(binary)!=='rustup' || name==='rustup',
-    name+' comes from rustup, which keeps its toolchains outside the Linux sandbox. Choose a Docker image with Rust instead.')
-  if(/^\/(?:usr|bin|sbin)\//.test(named))return [named]
-  return path.basename(binary)===name?[binary]:
-    ['/bin/bash','--noprofile','--norc','-c','exec -a "$0" "$@"',named,binary]
+// Permission arguments for one kind with resolved paths. Go and Rust run only in MXC.
+export function sandboxArgs({kind='command',binary,scratch,write,...resolved}) {
+  const backend=linux && !['go','rust'].includes(kind)?backends.linux:backends.mxc
+  const allowed=access(kind,{binary,harness:resolved,...resolved},path)
+  return backend.launch({...allowed,scratch,writable:write,command:[binary]},{env:{}}).args
 }
 
 // Recognize output from the launcher itself, before the requested program started.
-export const launcherFailure=text=>(windows?/MXC launcher:/i:
-  /^bwrap: |panicked at linux-sandbox\/|^HATT tool relay: /m).test(text)
+export const launcherFailure=text=>(windows?backends.mxc:backends.linux).failure(text)
 
 const installedRust='Install a default Windows Rust toolchain with rustup to use offline Cargo in MXC.'
 const installedMsvc='Install Visual Studio C++ Build Tools and a Windows SDK to use the MSVC Rust toolchain in MXC.'
@@ -171,77 +127,42 @@ async function rustTools(cwd,options) {
 // The CLI and command sandboxes are siblings on both platforms. Commands get a fresh empty home,
 // no CLI credentials, no provider proxy and no access to the MCP listener.
 export async function isolated(cwd,file,args,options,{kind='command',home,write=false,endpoint,rustScript,rustInputs}={}) {
-  requireThat(localSandbox,'Agent isolation requires Windows 11 or Linux. No host fallback.')
+  const backend=localSandbox
+  requireThat(backend,'Agent isolation requires Windows 11 or Linux. No host fallback.')
   requireThat(windows || !['go','rust'].includes(kind),'Use Docker to run this toolchain on Linux.')
-  const launcher=linux?realpathSync.native(executable('codex')):executable('codex')
+  const launcher=backend.locate({executable,realpath:realpathSync.native})
   const goRoot=kind==='go' && path.join(process.env.ProgramFiles||'','Go')
   const goBinary=goRoot && path.join(goRoot,'bin','go.exe')
   if(kind==='go')requireThat(file==='go' && path.isAbsolute(goRoot) && existsSync(goBinary) &&
     realpathSync.native(goRoot)===goRoot && realpathSync.native(goBinary)===goBinary && lstatSync(goBinary).isFile(),
     'Install Go under Program Files to use the offline Windows runtime.')
-  const binary=goBinary || realpathSync.native(executable(file))
+  const named=goBinary || executable(file)
+  const binary=goBinary || realpathSync.native(named)
   // Codex refuses to keep its Linux helpers below /tmp and would add a warning to every failed command.
   const scratch=realpathSync.native(mkdtempSync(path.join(linux && existsSync('/var/tmp')?'/var/tmp':tmpdir(),'hatt-private-')))
   const deadline=Date.now()+1000*options.seconds
   try {
-    const account=path.join(scratch,'launcher')
-    const temp=path.join(scratch,'temp')
-    mkdirSync(account)
-    mkdirSync(temp)
-    const env={...systemEnv(),CODEX_HOME:account,TEMP:temp,TMP:temp,NO_COLOR:'1',NO_PROXY:'localhost,127.0.0.1'}
-    const settings={kind,binary,scratch,goRoot,write}
-    if(linux) {
-      // The launcher starts itself again inside the sandbox.
-      settings.support=[launcher]
-      Object.assign(env,{HOME:temp,TMPDIR:temp})
-      if(!domains[kind])settings.command=linuxCommand(file,binary)
-      else if(endpoint) {
-        const relay=realpathSync.native(process.execPath)
-        settings.support.push(relay)
-        settings.command=[relay,'-e',toolRelay,'--',new URL(endpoint).port,binary]
-      }
-    }
-    if(kind==='codex') {
-      requireThat(hasLogin(home),loginNeeded)
-      settings.account=env.CODEX_HOME=accountEnvironment(home).CODEX_HOME
-    } else if(kind==='go') {
-      Object.assign(env,{HOME:temp,USERPROFILE:temp,LOCALAPPDATA:temp,APPDATA:temp,
-        GOROOT:goRoot,GOENV:'off',GOFLAGS:'',GOTOOLCHAIN:'local',GOWORK:'off',GOPROXY:'off',GOSUMDB:'off',
-        CGO_ENABLED:'0',GOTMPDIR:temp,GOPATH:path.join(temp,'go'),GOCACHE:path.join(temp,'go-cache'),
-        GOMODCACHE:path.join(temp,'go-modcache'),GOTELEMETRYDIR:path.join(temp,'go-telemetry')})
-    } else if(kind==='rust') {
+    mkdirSync(path.join(scratch,'launcher'))
+    mkdirSync(path.join(scratch,'temp'))
+    const request={backend,env:process.env,node:realpathSync.native(process.execPath),launcher,scratch,
+      kind,named,binary,args,write,endpoint,goRoot,rustScript}
+    const harness=harnesses[kind]
+    if(harness)request.harness=harness.prepare({home})
+    else if(kind==='rust') {
       const tools=await rustTools(scratch,options)
       const cargoHome=path.join(scratch,'cargo-home')
       mkdirSync(cargoHome)
       if(rustInputs.args.includes('test'))await seedRustCache({...rustInputs,cargoHome,signal:options.signal})
-      const homeRoot=path.parse(temp).root
-      Object.assign(env,{PATH:tools.path.join(path.delimiter),HOME:temp,USERPROFILE:temp,LOCALAPPDATA:temp,APPDATA:temp,
-        HOMEDRIVE:homeRoot.slice(0,2),HOMEPATH:temp.slice(2),CARGO_HOME:cargoHome,RUSTUP_HOME:path.join(scratch,'rustup'),
-        CARGO_TARGET_DIR:path.join(scratch,'target'),CARGO_NET_OFFLINE:'true',CARGO_TERM_COLOR:'never',CARGO_INCREMENTAL:'0',RUST_BACKTRACE:'0',
-        HATT_RUST_TEMP:temp,RUSTC:tools.rustc,RUSTDOC:path.join(path.dirname(tools.rustc),'rustdoc.exe')})
-      if(tools.linker)Object.assign(env,{[tools.linkerEnv]:tools.linker,LIB:tools.libraries.join(path.delimiter),
-        INCLUDE:tools.includes.join(path.delimiter)})
-      settings.rustRoots=tools.roots.map(root=>realpathSync.native(root))
-      args=['-e',rustScript,'--',tools.cargo,...args]
+      request.rust={...tools,roots:tools.roots.map(root=>realpathSync.native(root))}
       const remaining=(deadline-Date.now())/1000
       requireThat(remaining>0,`Timed out after ${options.seconds}s.`)
       options={...options,seconds:remaining}
-    } else if(kind==='claude') {
-      env.CLAUDE_CONFIG_DIR=path.resolve(process.env.CLAUDE_CONFIG_DIR||path.join(homedir(),'.claude'))
-      const login=path.join(env.CLAUDE_CONFIG_DIR,'.credentials.json')
-      if(existsSync(login)) {
-        requireThat(lstatSync(login).isFile() && realpathSync.native(login)===login,'Use a regular Claude sign-in file.')
-        settings.login=login
-      }
-      env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1'
-      env.CLAUDE_CODE_DISABLE_AUTO_MEMORY='1'
-      env.DISABLE_AUTOUPDATER='1'
     } else if(kind==='custom' && args[0] && path.isAbsolute(args[0]) && /\.(?:[cm]?js|py|ps1)$/i.test(args[0])) {
       requireThat(lstatSync(args[0]).isFile(),'Use a regular custom CLI script.')
-      settings.script=realpathSync.native(args[0])
+      request.script=realpathSync.native(args[0])
     }
-    const command=[...sandboxArgs(settings),...args]
-    return await run(cwd,launcher,command,{...options,environment:env})
+    const plan=launchPlan(request)
+    return await run(cwd,plan.file,plan.args,{...options,environment:plan.environment})
   } finally {
     rmSync(scratch,{recursive:true,force:true,maxRetries:4})
   }

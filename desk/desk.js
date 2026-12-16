@@ -15,7 +15,8 @@ import {dockerStatus,container} from './sandbox.js'
 import {runAgent} from './runner.js'
 import {Subscriptions} from './subscriptions.js'
 import {ModelCatalog} from './models.js'
-import {hasLogin,loginNeeded,probeIsolation,signIn} from './isolation.js'
+import {hasLogin,probeIsolation,signIn} from './isolation.js'
+import {harnesses} from './harnesses.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
 import {workspace,testEvidence} from './workspace.js'
@@ -247,7 +248,7 @@ export class Desk {
   checkRun(p,config) {
     if(p.demo || this.agent!==invoke || this.harnessProcess)return
     const agents=['worker','planner','reviewer'].flatMap(role=>config[role].choices?.connections||[config[role]])
-    if(agents.some(c=>c.tool==='codex'))requireThat(hasLogin(this.home),loginNeeded)
+    for(const c of agents)harnesses[c.tool]?.requireLogin(this.home)
   }
   async ask(p,item,call) {
     call.signal.throwIfAborted()

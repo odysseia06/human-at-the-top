@@ -1,5 +1,6 @@
 import { requireThat } from './process.js'
 import { usage } from './log.js'
+import {harnesses} from './harnesses.js'
 
 // Estimates describe the text sent by the desk. A harness may add its own system tokens.
 export const estimate=s=>Math.ceil(Buffer.byteLength(s)/4)
@@ -29,7 +30,7 @@ function checkBudget({profile,b,previous,featureTokens,featureUsd,demo},counts,e
   check(featureTokens,previous.tokens==null || tokens==null?null:previous.tokens+tokens,'Feature token',extra)
   check(featureUsd,previous.usd==null || cost==null?null:previous.usd+cost,'Feature cost')
   const budget=Math.min((b.usd||Infinity)-cost,featureUsd-previous.usd-cost)
-  if(extra && Number.isFinite(budget) && !demo && profile.tool!=='claude') {
+  if(extra && Number.isFinite(budget) && !demo && !harnesses[profile.tool]?.enforcesBudget) {
     requireThat(profile.inputRate && profile.outputRate,
       'Set input and output rates on this connection to enforce a USD limit before sending.')
     requireThat(extra*profile.inputRate/1e6<budget,'The estimated input exceeds the remaining USD budget.')

@@ -5,6 +5,7 @@ import {importEdits,stageFiles} from './staging.js'
 import {localShell,requireThat} from './process.js'
 import {claudeWindows} from './subscriptions.js'
 import {journalGuide} from './continuity.js'
+import {harnesses} from './harnesses.js'
 
 function guidance({native,phase,policy,config,journal,sharing},tools) {
   const notes=['This is one fresh session. The workspace contains only approved files and no Git metadata. HATT owns Git, verification and delivery.']
@@ -31,6 +32,8 @@ function guidance({native,phase,policy,config,journal,sharing},tools) {
 // Count each native operation once even if it has a start and a completion.
 // The MCP endpoint counts its own calls before execution.
 export function observe(tool,native,count) {
+  const harness=harnesses[tool]
+  requireThat(harness,'Choose a supported harness.')
   const seen=new Set()
   function record(id,name,detail) {
     if(id && seen.has(id))return
@@ -39,28 +42,7 @@ export function observe(tool,native,count) {
   }
   return line=>{
     if(!line.trim())return
-    const event=JSON.parse(line)
-    if(tool==='claude') {
-      if(event.type==='system' && event.subtype==='compact_boundary')native.onCompact?.()
-      if(event.type!=='assistant')return
-      for(const block of event.message?.content||[]) {
-        if(block.type!=='tool_use')continue
-        if(block.name.startsWith('mcp__hatt__'))continue
-        const read=['Read','Glob','Grep','ToolSearch'].includes(block.name)
-        requireThat(native.tools && (read || (native.writes && ['Write','Edit'].includes(block.name))),'Unexpected Claude Code tool: '+block.name)
-        record(block.id,block.name,block.input?.file_path||block.input?.path)
-      }
-      return
-    }
-    const item=event.item
-    if(!item || !['item.started','item.completed'].includes(event.type))return
-    requireThat(item.type!=='command_execution','Unexpected command outside the offline shell tool.')
-    if(item.type==='file_change') {
-      requireThat(native.writes,'Unexpected edit in a read-only session.')
-      record(item.id,'patch',item.changes?.map(c=>c.path).join(', '))
-    }
-    if(item.type==='mcp_tool_call')requireThat(item.server==='hatt' && native.url,'Unexpected MCP server.')
-    requireThat(!['web_search','collab_tool_call'].includes(item.type),'Unexpected web or delegation tool.')
+    harness.observe(JSON.parse(line),native,record)
   }
 }
 
@@ -68,7 +50,7 @@ export async function runNative(desk,p,item,ctx,spawn,meter,operate) {
   const {role,phase,policy,config,signal,gateway,dir}=ctx
   const profile=config[role]
   const enabled=policy.budget.calls>0 && phase!=='route'
-  const native={tools:enabled,writes:enabled && phase==='work',shell:enabled && profile.tool==='codex' && hasShell(policy)}
+  const native={tools:enabled,writes:enabled && phase==='work',shell:enabled && !!harnesses[profile.tool]?.shell && hasShell(policy)}
   const baseline=stageFiles(dir,gateway,policy,enabled?ctx.files:[],signal)
   const tools=harnessTools(ctx)
   const files=enabled?new Set(baseline.keys()):ctx.files

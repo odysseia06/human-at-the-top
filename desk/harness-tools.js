@@ -4,6 +4,7 @@ import {once} from 'node:events'
 import {stagedFiles} from './staging.js'
 import {localShell,requireThat,windows} from './process.js'
 import {isolated,launcherFailure} from './isolation.js'
+import {harnesses} from './harnesses.js'
 import {recordOperation} from './continuity.js'
 import {batchOperations,batchTool,canAnalyze,captureLimit,checkCommand,checkDataSource,checkFocus,
   commandReply,dataTool,focusField,shellInput} from './focused-tools.js'
@@ -33,13 +34,13 @@ export function harnessTools({config,role,phase,policy,results,journal}) {
       properties.focus=focusField
     tools.push({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}})
   }
-  const codex=config[role].tool==='codex'
-  if(codex && hasShell(policy))add('command','Run a '+localShell+' command in a separate offline sandbox scoped to the project snapshot. Each command starts fresh.',{command:shellInput})
-  if(codex || results?.focused) {
+  const harness=harnesses[config[role].tool]
+  if(harness?.shell && hasShell(policy))add('command','Run a '+localShell+' command in a separate offline sandbox scoped to the project snapshot. Each command starts fresh.',{command:shellInput})
+  if(harness?.fileTools || results?.focused) {
     add('list','List scoped files by relative prefix.',{prefix:text},[])
     add('read','Read a file, starting at line 1 by default.',{path:text,line:{type:'integer',minimum:1}},['path'])
     add('search','Find a literal in scoped files.',{text,prefix:text},['text'])
-    if(write && codex) {
+    if(write && harness?.fileTools) {
       add('replace','Replace one unique target in a scoped file.',{path:text,find:text,text})
       add('create','Create a new scoped text file.',{path:text,text})
     }

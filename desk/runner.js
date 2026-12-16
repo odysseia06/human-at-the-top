@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {clone,localSandbox,revision,requireThat,string} from './process.js'
 import {toolBatch,instructions,invoke} from './agents.js'
-import {hasLogin,loginNeeded} from './isolation.js'
+import {harnesses} from './harnesses.js'
 import {sampleAgent} from './sample.js'
 import {container,manifest,textFile,applyEdit,editOps,mcp,dockerStatus} from './sandbox.js'
 import {Meter,estimate} from './meter.js'
@@ -252,7 +252,7 @@ export async function runAgent(desk,p,item,call,spawn) {
       meter.publish({policy})
     }
     const managed=!p.demo && desk.agent===invoke
-    if(managed && !desk.harnessProcess && config[role].tool==='codex')requireThat(hasLogin(desk.home),loginNeeded)
+    if(managed && !desk.harnessProcess)harnesses[config[role].tool]?.requireLogin(desk.home)
     if(managed)gateway=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-model-')))
     const files=new Set(await manifest(dir,policy,signal))
     if(p.demo && phase==='work') requireThat(files.has('daybook.mjs') && files.has('daybook.test.mjs'),'Daybook needs both example files.')
