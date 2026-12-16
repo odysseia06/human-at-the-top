@@ -95,14 +95,18 @@ test('a Claude session copy holds only the access token and what describes it, a
   assert.throws(prepare({CLAUDE_CONFIG_DIR:path.join(config,'.credentials.json')}),/^Error: CLAUDE_CONFIG_DIR names a file\./)
   writeFileSync(path.join(config,'.credentials.json'),'x'.repeat(1024*1024+1))
   assert.throws(prepare({CLAUDE_CONFIG_DIR:config}),/^Error: HATT cannot read the Claude Code sign-in file/)
-  // A link, to the file or the folder, is never followed. Links need extra rights on Windows.
+  // The folder may be named through a link, standing in for a Windows short name or other
+  // letter case. Junctions need no extra rights on Windows.
+  writeFileSync(path.join(config,'.credentials.json'),JSON.stringify(claudeLogin('sk-ant-ort01-refresh-fixture')))
+  const parent=folder(t)
+  symlinkSync(config,path.join(parent,'claude'),windows?'junction':'dir')
+  const through=harnesses.claude.prepare({scratch:folder(t),env:{CLAUDE_CONFIG_DIR:path.join(parent,'claude')}})
+  assert.match(readFileSync(path.join(through.config,'.credentials.json'),'utf8'),/sk-ant-oat01-access-fixture/)
+  // A link in place of the file itself is never followed. File links need extra rights on Windows.
   if(!windows) {
-    writeFileSync(path.join(config,'.credentials.json'),JSON.stringify(claudeLogin('r')))
-    const linked=folder(t),parent=folder(t)
+    const linked=folder(t)
     symlinkSync(path.join(config,'.credentials.json'),path.join(linked,'.credentials.json'))
-    symlinkSync(config,path.join(parent,'claude'))
-    for(const dir of [linked,path.join(parent,'claude')])
-      assert.throws(prepare({CLAUDE_CONFIG_DIR:dir}),error=>error.message===claudeLinked,dir)
+    assert.throws(prepare({CLAUDE_CONFIG_DIR:linked}),error=>error.message===claudeLinked)
   }
 })
 

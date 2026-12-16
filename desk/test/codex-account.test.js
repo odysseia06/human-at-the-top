@@ -6,9 +6,9 @@ import {chmodSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,readdi
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {codexAccount,freshLogin} from '../codex-account.js'
-import {codexHome,isolated,loginNeeded,signIn} from '../isolation.js'
+import {codexHome,isolated,loginNeeded,signIn,withLogin} from '../isolation.js'
 import {needsRefresh,privateHome,storeRefresh,usableLogin} from '../harnesses.js'
-import {executable,linux,run,windows} from '../process.js'
+import {executable,linux,localSandbox,run,windows} from '../process.js'
 
 const folder=t=>{
   const dir=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-login-test-')))
@@ -91,6 +91,36 @@ test('sign-in runs in a fresh home and installs only a valid login file',async t
   assert.ok(lstatSync(path.join(codexHome(home),'auth.json')).isFile())
   await assert.rejects(signIn(home,async dir=>writeFileSync(path.join(dir,'auth.json'),'[1]')),/not a regular, small JSON file/)
   assert.equal(shared(home).tokens.refresh_token,'refresh-signed')
+})
+
+// A linked temp root and HATT folder stand in for a Windows short name or other letter case.
+// Junctions need no extra rights on Windows.
+const dirLink=(target,link)=>symlinkSync(target,link,windows?'junction':'dir')
+test('a temp root or HATT folder named another way still signs in and stores a refresh, and the account folder stays link-free',
+  {skip:!localSandbox && 'Needs the local sandbox'},async t=>{
+  const real=folder(t),root=path.join(folder(t),'temp-link')
+  dirLink(real,root)
+  const saved=localSandbox.scratchRoot
+  localSandbox.scratchRoot=()=>root
+  t.after(()=>{localSandbox.scratchRoot=saved})
+  const signed=login('signed','2026-02-01T00:00:00Z',{exp:now()+60})
+  const refreshed=login('refreshed',new Date().toISOString())
+  const target=folder(t),home=path.join(folder(t),'hatt-link')
+  dirLink(target,home)
+  for(const named of [target,home]) {
+    rmSync(codexHome(target),{recursive:true,force:true})
+    await signIn(named,async dir=>writeFileSync(path.join(dir,'auth.json'),signed))
+    assert.equal(shared(target).tokens.refresh_token,'refresh-signed',named)
+    // A refresh that host-side Codex saved is stored, never silently dropped.
+    await withLogin(named,async({CODEX_HOME:dir})=>writeFileSync(path.join(dir,'auth.json'),refreshed))
+    assert.equal(shared(target).tokens.refresh_token,'refresh-refreshed',named)
+  }
+  assert.deepEqual(readdirSync(real),[])
+  // The account folder itself must not be a link.
+  const other=folder(t),elsewhere=folder(t)
+  dirLink(elsewhere,codexHome(other))
+  await assert.rejects(signIn(other,async dir=>writeFileSync(path.join(dir,'auth.json'),signed)),/without links/)
+  assert.deepEqual(readdirSync(elsewhere),[])
 })
 
 test('host-side Codex keeps a refresh only with the same account, a sane time and a later token',t=>{

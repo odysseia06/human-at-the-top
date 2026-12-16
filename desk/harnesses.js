@@ -20,9 +20,11 @@ export function hasLogin(home) {
   try {return lstatSync(dir).isDirectory() && lstatSync(file).isFile()}
   catch {return false}
 }
+// The owner may name HATT's folder through a link, or on Windows by a short name or in
+// other letter case. Resolve it once. The account folder itself must not be a link.
 export function accountDir(home) {
-  const dir=codexHome(home)
-  mkdirSync(dir,{recursive:true,mode:0o700})
+  mkdirSync(codexHome(home),{recursive:true,mode:0o700})
+  const dir=codexHome(realpathSync.native(home))
   requireThat(realpathSync.native(dir)===dir,'HATT account storage must be a local directory without links.')
   return dir
 }
@@ -93,7 +95,7 @@ export function sessionHome(home,dir) {
 const claudeConfig=env=>path.resolve(env.CLAUDE_CONFIG_DIR||path.join(homedir(),'.claude'))
 const claudeUnknown='HATT does not recognize the Claude Code sign-in file, so it cannot keep the refresh token out of a session. Sign in through Claude Code outside HATT, then try again.'
 export const claudeSignedOut='Claude Code is not signed in. Sign in through Claude Code outside HATT, then try again.'
-export const claudeLinked='HATT does not follow links to the Claude Code sign-in. Point CLAUDE_CONFIG_DIR at the real folder that holds .credentials.json, or replace the link with the file itself.'
+export const claudeLinked='HATT does not follow a link in place of the Claude Code sign-in file. Replace the link .credentials.json with the file itself.'
 const claudeNotFolder='CLAUDE_CONFIG_DIR names a file. Point it at the folder that holds Claude Code’s .credentials.json.'
 const claudeUnreadable='HATT cannot read the Claude Code sign-in file .credentials.json. Make sure it is a regular file you can read, of at most 1 MiB.'
 export const claudeExpired='The Claude Code sign-in has expired or expires within five minutes, and a session cannot refresh it. Refresh it through Claude Code outside HATT, then try again.'
@@ -161,7 +163,9 @@ export function storeRefresh(home,{dir,original},now=Date.now()) {
   return true
 }
 
-const freshDir=()=>mkdtempSync(path.join(localSandbox?.scratchRoot() ?? tmpdir(),'hatt-codex-'))
+// Resolved once: a temp root can be a short name on Windows, and readLogin() refuses a
+// path that differs from its real one.
+const freshDir=()=>realpathSync.native(mkdtempSync(path.join(localSandbox?.scratchRoot() ?? tmpdir(),'hatt-codex-')))
 const codexEnvironment=dir=>({...systemEnv(),CODEX_HOME:dir,NO_COLOR:'1'})
 // Run host-side Codex in a fresh home with only the login, never project or account settings.
 // No agent runs there, so a refresh it saved is kept. optional: without a login, an empty
@@ -255,13 +259,17 @@ const claude={
   // scratch holds only a copy of the sign-in without the refresh token. The original stays
   // as it was. Without a sign-in file the folder stays empty and Claude Code reports it.
   prepare({scratch,env=process.env,now=Date.now()}) {
-    const source=claudeConfig(env),config=path.join(scratch,'claude-config')
+    const named=claudeConfig(env),config=path.join(scratch,'claude-config')
     mkdirSync(config,{mode:0o700})
-    const folder=statSync(source,{throwIfNoEntry:false})
+    const folder=statSync(named,{throwIfNoEntry:false})
     requireThat(!folder || folder.isDirectory(),claudeNotFolder)
-    const file=folder && lstatSync(path.join(source,'.credentials.json'),{throwIfNoEntry:false})
+    if(!folder)return {config}
+    // The owner may name the folder through a link, or on Windows by a short name or in
+    // other letter case. Resolve it once. The sign-in file itself is never followed.
+    const source=realpathSync.native(named)
+    const file=lstatSync(path.join(source,'.credentials.json'),{throwIfNoEntry:false})
     if(!file)return {config}
-    requireThat(!file.isSymbolicLink() && realpathSync.native(source)===source,claudeLinked)
+    requireThat(!file.isSymbolicLink(),claudeLinked)
     let text
     try {text=readScoped(source,'.credentials.json',anyFile,1024*1024).toString('utf8')}
     catch {throw Error(claudeUnreadable)}
