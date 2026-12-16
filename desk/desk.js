@@ -17,7 +17,7 @@ import {Subscriptions} from './subscriptions.js'
 import {ModelCatalog} from './models.js'
 import {hasLogin,probeIsolation,signIn} from './isolation.js'
 import {harnesses} from './harnesses.js'
-import {toolsView} from './harness-tools.js'
+import {toolsMode,toolsView} from './harness-tools.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
 import {workspace,testEvidence} from './workspace.js'
@@ -259,7 +259,8 @@ export class Desk {
     call.onStart?.(spawn.id)
     this.save()
     const session={project:p.id,request:spawn.itemId,session:spawn.id,role:spawn.role,phase:spawn.phase}
-    this.appLog.info('session.start',{...session,tool:spawn.tool,model:spawn.model,effort:spawn.effort,round:spawn.round})
+    this.appLog.info('session.start',{...session,tool:spawn.tool,model:spawn.model,effort:spawn.effort,round:spawn.round,
+      tools:toolsMode(spawn.tool,spawn.policy,spawn.phase)})
     let answer, failure, validated
     try {
       answer=await runAgent(this,p,item,call,spawn)
@@ -351,7 +352,7 @@ export class Desk {
         event(item, 'system', item.error)
     }, () => {
       const last = item.run?.stages?.at(-1)
-      if(last && !last.ended) {
+      if(last && !last.ended && !last.interrupted) {
         last.ended = now()
         this.save()
       }

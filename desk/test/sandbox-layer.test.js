@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {backendFor,backends} from '../backends.js'
@@ -32,8 +32,9 @@ const common={
   'command-lookup':{...tool,args:['x'],kind:'command'},
   'custom-script':{...tool,kind:'custom',args:[F+'/script.mjs','--x'],script:F+'/script.mjs'},
   'custom-plain':{...tool,kind:'custom',args:['--x'],write:true},
-  'claude-login-endpoint':{...claude,write:true,endpoint,harness:{config:F+'/home/.claude',login:F+'/home/.claude/.credentials.json'}},
-  'claude-empty':{...claude,harness:{config:F+'/claude-empty'}},
+  // The session's copy of the sign-in, without its refresh token, is in its scratch.
+  'claude-login-endpoint':{...claude,write:true,endpoint,harness:{config:scratch+'/claude-config'}},
+  'claude-empty':{...claude,harness:{config:scratch+'/claude-config'}},
   'codex-endpoint':{...codex,write:true,endpoint},
   'codex-plain':codex
 }
@@ -168,15 +169,19 @@ test('harness invocations, replies and native events match the captured behavior
   assert.throws(()=>invocation({tool:'toString'},false),/supported harness/)
 })
 
-test('a signed-out Codex harness stops before any launch and Claude never copies its sign-in',t=>{
+test('a signed-out Codex harness stops before any launch and Claude reads only its scratch config folder',t=>{
   const home=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-layer-')))
   t.after(()=>rmSync(home,{recursive:true,force:true}))
-  assert.throws(()=>harnesses.codex.prepare({home}),error=>error.message===loginNeeded)
+  const scratch=path.join(home,'scratch')
+  mkdirSync(scratch)
+  assert.throws(()=>harnesses.codex.prepare({home,scratch}),error=>error.message===loginNeeded)
   assert.throws(()=>harnesses.codex.requireLogin(home),error=>error.message===loginNeeded)
-  assert.deepEqual(harnesses.claude.prepare({env:{CLAUDE_CONFIG_DIR:home}}),{config:home})
-  const login=path.join(home,'.credentials.json')
-  const access=harnesses.claude.sandbox({config:home,login},'/bin/claude')
-  assert.deepEqual([access.read,access.write],[['/bin/claude',login],[]])
+  // Without a sign-in file Claude Code gets an empty folder and reports that itself.
+  const config=path.join(scratch,'claude-config')
+  assert.deepEqual(harnesses.claude.prepare({scratch,env:{CLAUDE_CONFIG_DIR:home}}),{config})
+  assert.deepEqual(readdirSync(config),[])
+  const access=harnesses.claude.sandbox({config},'/bin/claude')
+  assert.deepEqual([access.read,access.write,access.environment.CLAUDE_CONFIG_DIR],[['/bin/claude'],[],config])
 })
 
 test('Go and Rust toolchains are refused before the Linux sandbox starts',{skip:!linux && 'Linux only'},async()=>{

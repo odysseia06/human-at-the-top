@@ -154,7 +154,7 @@ export async function checkCopy(dir,policy,command,options,project) {
   }finally{rmSync(copy,{recursive:true,force:true,maxRetries:4})}
 }
 
-export async function probeIsolation() {
+export async function probeIsolation({signal}={}) {
   const parent=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-probe-')))
   const dir=path.join(parent,'work')
   try {
@@ -166,7 +166,7 @@ export async function probeIsolation() {
       try{fs.readFileSync('../outside.txt');process.exit(2)}catch{}
       try{fs.writeFileSync('inside.txt','change');process.exit(3)}catch{}
       console.log('scoped')`
-    const out=await isolated(dir,process.execPath,['-e',source],{seconds:15})
+    const out=await isolated(dir,process.execPath,['-e',source],{seconds:15,signal})
     requireThat(out.trim()==='scoped','Sandbox probe failed.')
     return {checked:true}
   } finally {rmSync(parent,{recursive:true,force:true,maxRetries:4})}

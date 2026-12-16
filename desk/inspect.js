@@ -10,7 +10,8 @@ import { logFolder } from './app-log.js'
 import { buildInfo } from './build.js'
 import { probeIsolation } from './isolation.js'
 import { localSandbox, requireThat } from './process.js'
-import { firstLine, safeOutput } from './redact.js'
+import { toolsMode } from './harness-tools.js'
+import { firstLine, safeCommand, safeOutput } from './redact.js'
 
 const day = 86400000
 const round = n => Math.round(n * 10) / 10
@@ -70,7 +71,7 @@ function load(home) {
 function sessionView(s) {
   const calls = s.policy?.budget?.calls
   return { id: s.id, role: s.role, phase: s.phase, round: s.round ?? null, status: s.status, tool: s.tool,
-    model: s.actualModel || s.model, effort: s.effort, isolation: s.isolation ?? null, seconds: s.seconds == null ? null : round(s.seconds),
+    model: s.actualModel || s.model, effort: s.effort, tools: toolsMode(s.tool, s.policy, s.phase), isolation: s.isolation ?? null, seconds: s.seconds == null ? null : round(s.seconds),
     turns: s.turns ?? null, toolCalls: s.operations ?? null, toolLimit: calls ?? null,
     denied: (s.tools || []).filter(call => ['declined', 'deny', 'rejected', 'expired'].includes(call.decision)).length,
     tokens: s.tokens ?? null, costUsd: s.cost ?? null, contextPercent: s.context?.percent ?? null,
@@ -78,7 +79,7 @@ function sessionView(s) {
     error: s.error ? firstLine(s.error, 240) : null }
 }
 
-const checkView = c => c && { status: c.status, cause: c.cause ?? null, head: c.head, command: c.command, environment: c.environment ?? null,
+const checkView = c => c && { status: c.status, cause: c.cause ?? null, head: c.head, command: Array.isArray(c.command) ? safeCommand(c.command) : null, environment: c.environment ?? null,
   seconds: c.seconds ?? null, at: c.time, outputTruncated: !!c.outputTruncated,
   output: c.status === 'passed' ? null : safeOutput(c.output, { lines: 30, width: 240, length: 4000 }) }
 
@@ -87,7 +88,7 @@ function runSignals(item, run, sessions) {
   const signals = []
   const add = (code, detail, session) => signals.push({ code, detail, ...(session ? { session } : {}) })
   const check = run?.checks?.at(-1)
-  if (check?.status === 'error') add(check.cause === 'timeout' ? 'check-timeout' : 'check-environment',
+  if (check?.status === 'error') add({ timeout: 'check-timeout', stopped: 'check-stopped' }[check.cause] || 'check-environment',
     'The latest check produced no result. This says nothing about the patch.')
   if (check?.status === 'failed') add('check-failed', 'The check command ran and reported a failure.')
   if (check?.status === 'missing') add('check-missing', 'No check is configured.')
@@ -123,7 +124,8 @@ export function inspectRequest(home, { project, request }) {
       updated: item.updated, stopped: item.error ? safeOutput(item.error, { lines: 6, width: 240, length: 1200 }) : null },
     slices: item.slices.map(s => ({ title: s.title, shipped: s.shipped ? { head: s.shipped.head, at: s.shipped.time, check: s.shipped.check } : null })),
     run: run && { id: run.id, base: run.base, head: run.head, round: run.round, repairLimit: run.limit ?? null,
-      stages: (run.stages || []).map(s => ({ stage: s.label, round: s.round ?? null, at: s.at, seconds: between(s.at, s.ended) })),
+      stages: (run.stages || []).map(s => ({ stage: s.label, round: s.round ?? null, at: s.at, seconds: between(s.at, s.ended),
+        ...(s.interrupted ? { interrupted: true } : {}) })),
       checks: (run.checks || []).map(checkView),
       rounds: (run.rounds || []).map(r => ({ number: r.number, head: r.head, action: r.action, disagreement: !!r.conflict,
         experiment: r.experiment ? checkView(r.experiment) : null,

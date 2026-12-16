@@ -104,7 +104,7 @@ export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2
       else child.stdin.end(input)
     } else child.stdin.end(input)
     child.on('error', error => { stopped = error.message })
-    child.on('close', code => {
+    child.on('close', (code, killed) => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', cancel)
       const output = Buffer.concat(stdout).toString('utf8')
@@ -114,10 +114,12 @@ export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2
       if(capture && !stopped && Number.isInteger(code))
         Object.assign(capture,{exitCode:code,stdout:output,stderr:diagnostic,truncated:size>max})
       if (stopped || code !== 0) {
-        const error=new Error(stopped || (diagnostic + '\n' + output).trim().slice(-5000) || `${file} exited ${code}`)
+        const error=new Error(stopped || (diagnostic + '\n' + output).trim().slice(-5000) || `${file} exited ${code ?? killed}`)
         if(captureFailure) {
           error.stdout=output
           error.exitCode=stopped?null:code
+          // A signal from outside HATT, after the program started.
+          error.signal=stopped?null:killed
         }
         reject(error)
       } else resolve(output + (size > max ? '\n[output truncated]' : ''))

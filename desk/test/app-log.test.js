@@ -4,16 +4,24 @@ import {execFileSync,spawnSync} from 'node:child_process'
 import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {AppLog} from '../app-log.js'
+import {pathToFileURL} from 'node:url'
+import {DatabaseSync} from 'node:sqlite'
+import {AppLog,describeError,unexpected} from '../app-log.js'
 import {buildInfo} from '../build.js'
 import {inspectHealth,inspectRequest,main} from '../inspect.js'
 import {openDesk} from '../local.js'
 import {Desk} from '../desk.js'
 import {requireThat,root} from '../process.js'
 
+// After hooks run in registration order, and Windows cannot remove a folder with an
+// open database. Close what a test registers in t.cleanups first, newest first.
 function folder(t) {
   const dir=mkdtempSync(path.join(tmpdir(),'hatt-log-'))
-  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:3}))
+  t.cleanups??=[]
+  t.after(()=>{
+    for(const close of t.cleanups.splice(0).reverse())close()
+    rmSync(dir,{recursive:true,force:true,maxRetries:3})
+  })
   return dir
 }
 const lines=home=>readFileSync(path.join(home,'logs/app.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
@@ -32,6 +40,33 @@ test('log entries keep HATT frames, hide private details and separate bugs from 
   assert.doesNotMatch(JSON.stringify(refused),/someone|example\.com|abc123/)
   assert.equal(bug.level,'error')
   assert.equal(bug.error.name,'TypeError')
+})
+
+test('frames without a known location never reach the log, and ordinary file errors are not bugs',t=>{
+  const fake=new Error('fixture')
+  fake.stack=['Error: fixture','    at async file:///home/someone/private/a.js:3:4','    at weird /home/someone/private/thing',
+    '    at eval (eval at load (/home/someone/x.js:1:2), <anonymous>:1:1)','    at async Promise.all (index 0)',
+    '    at new Promise (<anonymous>)','    at async run ('+pathToFileURL(path.join(root,'desk','x.js')).href+':5:6)'].join('\n')
+  const {stack}=describeError(fake)
+  assert.doesNotMatch(stack.join('\n'),/someone|private/)
+  assert.deepEqual(stack.slice(0,2),['async ([outside HATT]:3:4)','[unrecognized frame]'])
+  assert.deepEqual(stack.slice(3,5),['async Promise.all (index 0)','new Promise (<anonymous>)'])
+  assert.match(stack[5],/^async run \(\/?desk\/x\.js:5:6\)$/)
+  // A moved project or a refused process is an ordinary failure. Bugs stay errors.
+  let moved
+  try {readFileSync(path.join(folder(t),'moved','file.txt'))} catch(error) {moved=error}
+  const db=new DatabaseSync(':memory:')
+  let sqlite
+  try {db.exec('SELEC')} catch(error) {sqlite=error}
+  db.close()
+  const cases=[[moved,false],[Object.assign(Error('git exited 128'),{exitCode:128}),false],[new DOMException('stop','AbortError'),false],
+    [new TypeError('x'),true],[new RangeError('x'),true],[sqlite,true],['thrown text',true],[undefined,true]]
+  for(const [error,bug] of cases)assert.equal(unexpected(error),bug,String(error?.code||error))
+  const home=folder(t)
+  const log=new AppLog(home)
+  log.failure('request.failed',{error:moved})
+  log.failure('request.failed',{error:sqlite})
+  assert.deepEqual(lines(home).map(entry=>entry.level),['warn','error'])
 })
 
 test('the log rotates within its limit and never recreates a removed workspace',t=>{
@@ -62,7 +97,7 @@ test('a worker crash is recorded before Node exits with its usual trace',t=>{
 test('requests and background jobs leave an entry without changing their errors',async t=>{
   const home=folder(t)
   const desk=new Desk(home,()=>assert.fail('No agent calls'))
-  t.after(()=>desk.db.close())
+  t.cleanups.push(()=>desk.db.close())
   await assert.rejects(desk.handle({action:'view',project:'missing'}),/Select a connected project/)
   await assert.rejects(desk.handle({action:'private text /home/someone'}),/Select a connected project/)
   const failures=[]
@@ -95,14 +130,15 @@ test('inspection reads an open workspace without taking its lock, changing state
   const workspace=await openDesk(home)
   let open=true
   const close=()=>{if(open)workspace.close();open=false}
-  t.after(close)
+  t.cleanups.push(close)
   const {desk}=workspace
   for(let n=0;n<400 && desk.jobs.size;n++)await new Promise(resolve=>setTimeout(resolve,50))
   const [p]=desk.state.projects
   const item=p.items[0]
-  const spawn=desk.log.insert(p.id,{role:'reviewer',phase:'review',status:'failed',itemId:item.id,started:new Date().toISOString(),
-    error:'Provider stopped\ntoken=fixture-value',policy:{budget:{calls:2}},operations:2},'PRIVATE PROMPT','PRIVATE REPLY')
-  item.run.checks.push({id:'x',head:item.run.head,status:'error',cause:'timeout',command:['node'],time:new Date().toISOString(),output:'late'})
+  const spawn=desk.log.insert(p.id,{role:'reviewer',phase:'review',status:'failed',itemId:item.id,started:new Date().toISOString(),tool:'claude',
+    error:'Provider stopped\ntoken=fixture-value',policy:{budget:{calls:2},tools:'full',environment:'clone'},operations:2},'PRIVATE PROMPT','PRIVATE REPLY')
+  item.run.checks.push({id:'x',head:item.run.head,status:'error',cause:'timeout',command:['node','--token','fixture-secret','/home/someone/private/check.js'],
+    time:new Date().toISOString(),output:'late'})
   desk.save()
   appendFileSync(path.join(home,'logs/app.jsonl'),'not json\n')
   appendFileSync(path.join(home,'logs/desktop.jsonl'),JSON.stringify({time:Date.now(),level:'error',event:'worker.exit',expected:false,signal:6})+'\n')
@@ -117,11 +153,14 @@ test('inspection reads an open workspace without taking its lock, changing state
   const report=inspectRequest(home,{request:item.id})
   assert.equal(report.run.stages[0].stage,'Preparing isolated checkout')
   assert.ok(report.signals.some(s=>s.code==='check-timeout'))
+  // The check command is shown the way the decision view shows it.
+  assert.deepEqual(report.run.checks.at(-1).command,['node','[redacted]','[redacted]','[local path]'])
+  assert.equal(report.sessions.find(s=>s.id===spawn.id).tools,'full')
   assert.ok(report.signals.some(s=>s.code==='session-failed' && s.session===spawn.id && s.detail==='Provider stopped'))
   assert.ok(report.signals.some(s=>s.code==='tool-limit' && s.session===spawn.id))
   const output=await main(['--home',home,'--request','#'+item.id])
   assert.equal(JSON.parse(output).request.id,item.id)
-  assert.doesNotMatch(output+JSON.stringify(health),/PRIVATE|fixture-value/)
+  assert.doesNotMatch(output+JSON.stringify(health),/PRIVATE|fixture-value|fixture-secret|someone/)
   assert.equal(desk.db.prepare('SELECT data FROM desk WHERE id=1').get().data,before)
 
   close()

@@ -52,11 +52,15 @@ test('the worker reports whether this computer runs Full, with the reason a sess
   assert.deepEqual(fullToolsStatus(backends.mxc,{HATT_UNVERIFIED_WINDOWS_FULL:'1'}),{available:true,reason:null})
   assert.deepEqual(fullToolsStatus(null,{}),{available:false,reason:'Full tools mode needs the local sandbox.'})
   const home=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-tools-view-')))
-  t.after(()=>rmSync(home,{recursive:true,force:true}))
+  let desk
+  // After hooks run in registration order, and Windows cannot remove a folder with an open database.
+  t.after(()=>{
+    desk?.db.close()
+    rmSync(home,{recursive:true,force:true,maxRetries:4})
+  })
   const repo=path.join(home,'checkout')
   await setupSample(repo)
-  const desk=new Desk(path.join(home,'state'))
-  t.after(()=>desk.db.close())
+  desk=new Desk(path.join(home,'state'))
   const project=await desk.handle({action:'connect',path:repo})
   assert.deepEqual((await desk.handle({action:'view',project})).tools,toolsView(localSandbox,process.env))
   // Names and Full support come from the adapters, the network wording from the backend.
@@ -93,7 +97,7 @@ test('the environment editor explains Full, hides it for Docker and hides the Co
   assert.match(strict.html,/<label>Tools<select name="tools">\s*<option value="strict" selected>Strict · HATT’s scoped tools<\/option><option value="full">Full tools/)
   assert.match(strict.html,/own shell, search and edit tools inside the session sandbox, and HATT does not approve each command/)
   assert.match(strict.html,/checked before import, and nothing merges without you/)
-  assert.match(strict.html,/can read that harness’s login/)
+  assert.match(strict.html,/can read the session’s copy of that harness’s login: an access token that expires, without the refresh token, or a Codex API key\./)
   assert.match(strict.html,/Custom CLIs and Docker always run Strict/)
   assert.match(strict.html,/<div class="codexShell"><label>Codex shell outside Docker<select name="codexShell">/)
   assert.ok(strict.html.includes(esc(linuxView.network)))
@@ -165,7 +169,7 @@ test('the confirmation shows the mode for the chosen connection',()=>{
   const codex=control.selectParts('worker',worker.id,'worker',{},false,'codex')
   assert.match(codex,/Implementer · Git clone · Full tools · 24 tools/)
   assert.match(codex,/Tools · Full tools · Codex uses its own shell and edit tools/)
-  assert.match(codex,/can read that harness’s login/)
+  assert.match(codex,/can read the session’s copy of that harness’s login: an access token that expires, without the refresh token, or a Codex API key\./)
   // The permission line sits above a note that it does not cover the session's own commands.
   assert.match(codex,/Run tests allow · Install dependencies ask me[\s\S]*Run tests and Install dependencies cover HATT’s Docker tools only/)
   assert.doesNotMatch(codex,/Codex shell ·/)

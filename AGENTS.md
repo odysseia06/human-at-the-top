@@ -19,7 +19,7 @@ Start with [the product brief](PRODUCT.md) for intent, [the user guide](docs/gui
 ## Contracts to preserve
 
 - Keep each implementation in a separate clone. Check the target branch, base, working tree and reviewed head again at merge time. Only an explicit owner action may fast-forward the local branch.
-- Both reviewers assess the same commit independently. A changed patch invalidates the old check and verdicts. A missing check requires explicit acknowledgement. A failed required check blocks the merge. A check that timed out or could not run is not a failed check. It stops the run without a repair.
+- Both reviewers assess the same commit independently. A changed patch invalidates the old check and verdicts. A missing check requires explicit acknowledgement. A failed required check blocks the merge. A check that timed out, was stopped or could not run is not a failed check. It stops the run without a repair.
 - Keep the review retry path narrow. A missing verdict and a reviewer’s objection have different recovery paths. Preserve previous evidence on interruption and leave restarted queues paused.
 - Enforce file scope and tool permissions in the worker. Keep agent edits in the staged copy until validation succeeds. If isolation fails, report the failure. Never fall back to running the agent on the host.
 - Full tools runs only for an adapter that opts in, on a backend verified as the boundary. Elsewhere a saved Full setting fails with the backend's reason and never runs Strict instead. Keep platform choices in backends and toolchains, build their arguments with pure functions and test the Windows output on any platform. Report a platform as verified only after running it there.

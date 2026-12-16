@@ -9,13 +9,19 @@ export const logFolder = home => path.join(home, 'logs')
 const normal = file => file.replaceAll('\\', '/')
 const source = normal(root)
 
-// Keep HATT's own frames readable. Other absolute paths can name private folders.
+// Keep HATT's own frames readable. Other absolute paths can name private folders, so a
+// frame without a recognized location keeps only a name that cannot hold a path.
+const located = /^(?:(.*) \(|(async) )?((?:file:|node:|[A-Za-z]:[\\/]|\\\\|\/).*?)(:\d+(?::\d+)?)\)?$/
+const pathless = /^(?:async )?[\w$.<>[\] ]{1,80} \((?:<anonymous>|index \d+|native)\)$/
 function frames(stack) {
   return String(stack || '').split('\n').filter(line => /^\s+at /.test(line)).slice(0, 12).map(line => {
     const frame = line.trim().slice(3)
-    const found = /^(?:(.*) \()?((?:file:|node:|[A-Za-z]:[\\/]|\/).*?)(:\d+(?::\d+)?)\)?$/.exec(frame)
-    if (!found) return frame.slice(0, 120)
-    const [, name, location, position] = found
+    const found = located.exec(frame)
+    if (!found) return pathless.test(frame) ? frame : '[unrecognized frame]'
+    const [, called, async, location, position] = found
+    const name = called || async
+    // An eval frame can name its origin before the location.
+    if (/[\\/:]/.test(name || '')) return '[unrecognized frame]'
     let file = location
     if (file.startsWith('file:')) try { file = fileURLToPath(file) } catch { file = '' }
     file = normal(file)
@@ -24,8 +30,12 @@ function frames(stack) {
   })
 }
 
-// HATT reports expected conditions as plain errors. Anything else points to a bug.
-export const unexpected = error => !(error instanceof Error) || error.constructor !== Error || !!error.code
+// HATT reports expected conditions as plain errors, and a file or process can fail for
+// ordinary reasons, such as a moved project. Programming errors, a failed assertion,
+// a SQLite failure and anything thrown that is not an Error point to a bug.
+const programming = [TypeError, ReferenceError, RangeError, SyntaxError, EvalError, URIError]
+export const unexpected = error => !(error instanceof Error) || programming.some(type => error instanceof type) ||
+  error.code === 'ERR_ASSERTION' || /^ERR_SQLITE/.test(error.code ?? '')
 
 export function describeError(error) {
   const bug = unexpected(error)

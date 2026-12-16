@@ -21,7 +21,7 @@ const pair=content=>'<div class="pair">'+content+'</div>'
 const entries=(obj,fn)=>Object.entries(obj).map(([key,label])=>fn(key,label)).join('')
 const lineList=x=>x.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
 const options=x=>Object.fromEntries(x.map(t=>[t.id,t.name]))
-const fullRisk='Commands in a Full session, tests and installs included, run without approval and can read that harness’s login. Downloads are blocked, but the provider’s own domains are reachable. Custom CLIs and Docker always run Strict.'
+const fullRisk='Commands in a Full session, tests and installs included, run without approval and can read the session’s copy of that harness’s login: an access token that expires, without the refresh token, or a Codex API key. Downloads are blocked, but the provider’s own domains are reachable. Custom CLIs and Docker always run Strict.'
 // The profile default. Full sessions count every native command, search and edit as a call.
 const strictCalls=24,fullCalls=200
 const fullPermissions='Run tests and Install dependencies cover HATT’s Docker tools only. They do not limit commands in a Full session.'

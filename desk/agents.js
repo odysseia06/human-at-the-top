@@ -69,7 +69,11 @@ export async function invoke(call,execute=isolated) {
   } catch(error) {
     if(error.stdout) {
       try {error.report=decode(profile.tool,error.stdout)}
-      catch(parseError) {error.report=parseError.report}
+      catch(parseError) {
+        error.report=parseError.report
+        // A login the session could not use: say why instead of quoting the event stream.
+        if(parseError.login)error.message=parseError.message
+      }
       // Never surface raw event streams (which may contain tool outputs).
       if(!custom && error.message.includes(error.stdout.trim().slice(-120)))
         error.message=error.report?.text?.slice(0,500) || 'Harness exited before completing the session.'

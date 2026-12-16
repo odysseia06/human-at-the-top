@@ -8,7 +8,7 @@ import path from 'node:path'
 import {codexAccount,freshLogin} from '../codex-account.js'
 import {codexHome,isolated,loginNeeded,signIn} from '../isolation.js'
 import {needsRefresh,privateHome,storeRefresh,usableLogin} from '../harnesses.js'
-import {executable,linux,run} from '../process.js'
+import {executable,linux,run,windows} from '../process.js'
 
 const folder=t=>{
   const dir=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-login-test-')))
@@ -55,10 +55,13 @@ test('host-side Codex runs in a fresh home holding only the login, never the sha
   // A link or a folder in place of the login is refused, not followed.
   const dir=codexHome(home)
   rmSync(path.join(dir,'auth.json'))
-  writeFileSync(path.join(home,'elsewhere.json'),login('x','2026-01-01T00:00:00Z'))
-  symlinkSync(path.join(home,'elsewhere.json'),path.join(dir,'auth.json'))
-  await assert.rejects(codexAccount(home,'account/rateLimits/read',async()=>assert.fail('Codex started')),/not a regular, small JSON file/)
-  rmSync(path.join(dir,'auth.json'))
+  // File links need extra rights on Windows.
+  if(!windows) {
+    writeFileSync(path.join(home,'elsewhere.json'),login('x','2026-01-01T00:00:00Z'))
+    symlinkSync(path.join(home,'elsewhere.json'),path.join(dir,'auth.json'))
+    await assert.rejects(codexAccount(home,'account/rateLimits/read',async()=>assert.fail('Codex started')),/not a regular, small JSON file/)
+    rmSync(path.join(dir,'auth.json'))
+  }
   writeFileSync(path.join(dir,'auth.json'),'not json')
   await assert.rejects(codexAccount(home,'account/rateLimits/read',async()=>assert.fail('Codex started')),/not a regular, small JSON file/)
   // Signed out, the model preview still gets an empty home.

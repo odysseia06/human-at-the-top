@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { requireThat } from './process.js'
 import { retryReviewState } from './recovery.js'
-import { firstLine, safeOutput } from './redact.js'
+import { firstLine, safeCommand, safeOutput } from './redact.js'
 
 const queueHolders = new Set(['ready', 'running', 'blocked', 'merging'])
 const roles = ['planner', 'worker', 'reviewer']
@@ -20,15 +20,6 @@ function queue(p) {
   const first = queued.find(item => reviewRetry(item)?.status === 'queued') || queued[0]
   const holder = p.items.find(item => queueHolders.has(item.status))
   return { first, holder, next:p.mode === 'active' && !holder ? first : undefined }
-}
-
-function safeCommand(command) {
-  let hideNext = false
-  return command.map(arg => {
-    const hide = hideNext
-    hideNext = /^--?(?:token|password|passwd|secret|api[-_]?key|credential|authorization)$/i.test(arg)
-    return hide ? '[redacted]' : firstLine(arg, 150)
-  })
 }
 
 function sliceName(item) {
@@ -93,9 +84,12 @@ function blocked(desk, p, item, patch) {
     ' Repair round ' + run.round + (run.limit == null ? '.' : ' of ' + run.limit + '.')
   if (check?.status === 'error' && !result) {
     return { code:'check-unavailable', cause:[check.id],
-      title:(check.cause === 'timeout' ? 'Required check timed out' : 'Required check could not run') + (head ? ' on ' + short(head) : ''),
-      reason:'The patch has no check result, so no repair was requested. ' + (check.cause === 'timeout' ?
-        'Raise the time limit or narrow the check, then start a fresh run.' : 'Test the sandbox and the check command, then start a fresh run.'),
+      title:({ timeout:'Required check timed out', stopped:'Required check was stopped' }[check.cause] || 'Required check could not run') +
+        (head ? ' on ' + short(head) : ''),
+      reason:'The patch has no check result, so no repair was requested. ' + ({
+        timeout:'Raise the time limit or narrow the check, then start a fresh run.',
+        stopped:'Something outside HATT stopped the check, for example a memory limit. Start a fresh run.'
+      }[check.cause] || 'Test the sandbox and the check command, then start a fresh run.'),
       action:action('Inspect check and consider a fresh run',requestRoute(item,'review')),
       attempt:worker, output:check.output, diagnostic:true }
   }

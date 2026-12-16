@@ -227,7 +227,7 @@ test('import skips untracked output that the proposal ignores, without entering 
   chmodSync(path.join(gateway,'target','locked'),0)
   // Restore it before the folder is removed, also after a failed assertion.
   try {
-    symlinkSync(outside,path.join(gateway,'node_modules'),'dir')
+    symlinkSync(outside,path.join(gateway,'node_modules'),windows?'junction':'dir')
     // The proposal's rules count, as git add -A will apply them: vendor/ is no longer
     // ignored, src/skip.js now is, a new scoped .gitignore applies and a deleted one no longer does.
     writeFileSync(path.join(gateway,'.gitignore'),'target/\nnode_modules\n*.log\n.env\nsrc/skip.js\n')
@@ -334,8 +334,9 @@ test('links, protected names and files outside scope that are not ignored still 
     await importEdits({dir:clone,gateway,policy,phase:'work',signal,permission:async()=>{asked=true},journal:null},baseline)
     return asked
   }
-  await assert.rejects(attempt(dir=>symlinkSync(outside,path.join(dir,'src','linked'),'dir')),/Links are not allowed/)
-  await assert.rejects(attempt(dir=>symlinkSync(path.join(outside,'x'),path.join(dir,'build'))),/Links are not allowed/)
+  await assert.rejects(attempt(dir=>symlinkSync(outside,path.join(dir,'src','linked'),windows?'junction':'dir')),/Links are not allowed/)
+  // File links need extra rights on Windows.
+  if(!windows)await assert.rejects(attempt(dir=>symlinkSync(path.join(outside,'x'),path.join(dir,'build'))),/Links are not allowed/)
   await assert.rejects(attempt(dir=>writeFileSync(path.join(dir,'notes.md'),'changed')),/^Error: A file outside the native scope or a special file is in the workspace\.$/)
   await assert.rejects(attempt(dir=>writeFileSync(path.join(dir,'.env'),'TOKEN=x')),/^Error: A file outside the native scope or a special file is in the workspace\.$/)
   await assert.rejects(attempt(dir=>put(dir,{'.git/config':'[core]'})),/^Error: A folder outside the native scope is in the workspace\.$/)

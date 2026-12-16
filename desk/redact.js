@@ -23,6 +23,16 @@ export function redactedLines(value) {
 
 export const firstLine = (value, length = 180) => redactedLines(value)[0]?.slice(0, length) || ''
 
+// A command's arguments for display. The value after a credential flag is hidden.
+export function safeCommand(command) {
+  let hideNext = false
+  return command.map(arg => {
+    const hide = hideNext
+    hideNext = /^--?(?:token|password|passwd|secret|api[-_]?key|credential|authorization)$/i.test(arg)
+    return hide ? '[redacted]' : firstLine(arg, 150)
+  })
+}
+
 export function safeOutput(value, { lines = 5, width = 140, length = 650 } = {}) {
   let inKey = false
   const safe = String(value || '').split(/\r?\n/).flatMap(line => {

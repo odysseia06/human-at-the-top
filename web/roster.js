@@ -85,7 +85,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
       `<p>${isType?'Types define how an agent works. The base role determines which actions it can take.':'All agents run in the local sandbox. Custom programs run offline.'} Edits apply to future assignments across projects.</p>
       <div class="panel library">${records.map(r=>`<div class="librow"><div><b>${esc(r.name)}</b> <small>v${r.version}</small>
       ${isType?'':`<div data-connection="${esc(r.id)}">${picker.hint(r)}</div>`}
-      <div class="meta">${isType?slots[r.role]:esc(profile(r))}</div><p>${esc(isType?r.instructions:r.notes || r.program || (r.tool==='codex'?'Uses HATT’s separate Codex login.':'Read-only access to your Claude Code login.'))}</p></div>
+      <div class="meta">${isType?slots[r.role]:esc(profile(r))}</div><p>${esc(isType?r.instructions:r.notes || r.program || (r.tool==='codex'?'Uses HATT’s separate Codex login.':'Sessions get a copy of your Claude Code sign-in: an access token that expires, without the refresh token.'))}</p></div>
       <div class="actions">${isType?nav('roles/controls/'+r.id,'Run controls','','subtle'):''}${btn('record','Edit','edit','small',`data-key="${key}" data-id="${r.id}"`)}
       ${btn('copyRecord','Duplicate','','small',`data-key="${key}" data-id="${r.id}"`)}</div></div>`).join('')}</div>`
   }

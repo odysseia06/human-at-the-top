@@ -52,6 +52,7 @@ async function verify(dir, head) {
 async function checkProblem(error,docker,timedOut,seconds,probe) {
   if(timedOut || /^Timed out after /.test(error.message))
     return {cause:'timeout',reason:'The check did not finish within '+Math.round(seconds)+' seconds.'}
+  if(error.signal)return {cause:'stopped',reason:'The check was stopped by '+error.signal+' after it started.'}
   if(!Number.isInteger(error.exitCode))return {cause:'environment',reason:'The check could not start.'}
   if(error.toolchain)return {cause:'environment',reason:error.toolchain}
   if(docker) {
@@ -89,7 +90,7 @@ export async function checkSlice(dir, head, config, signal,desk,p,workerId,{exec
     return result('passed',output || 'Exit code 0',command,policy.environment)
   } catch (error) {
     signal.throwIfAborted()
-    const problem=await checkProblem(error,docker,checkSignal.aborted,seconds,probe)
+    const problem=await checkProblem(error,docker,checkSignal.aborted,seconds,()=>probe({signal}))
     signal.throwIfAborted()
     if(!problem)return result('failed',error.message,command,policy.environment)
     desk.appLog.failure('check.error',{project:p.id,session:workerId,head,cause:problem.cause,environment:policy.environment,error})
@@ -98,8 +99,22 @@ export async function checkSlice(dir, head, config, signal,desk,p,workerId,{exec
   }
 }
 
-const noResult=check=>(check.cause==='timeout'?'The required check timed out.':'The required check could not run.')+
+const noResult=check=>({timeout:'The required check timed out.',stopped:'The required check was stopped before it finished.'}[check.cause] ||
+  'The required check could not run.')+
   ' The patch has no check result, so no repair was requested.\n'+check.output
+
+// Stage times for the run log and inspection. A stage still open when a run starts was
+// left by a crash. Its end is unknown, so the downtime never counts as stage time.
+export function stageClock(task, log) {
+  const open = task.stages.at(-1)
+  if (open && !open.ended) open.interrupted = true
+  return label => {
+    const at = now(), last = task.stages.at(-1), running = last && !last.ended && !last.interrupted
+    log({ round:task.round, stage:label, ...(running ? { previous:last.label, seconds:(Date.parse(at) - Date.parse(last.at)) / 1000 } : {}) })
+    if (running) last.ended = at
+    task.stages.push({ label, at, round:task.round })
+  }
+}
 
 export async function runSlice(desk, p, item, signal) {
   let config = structuredClone(item.config)
@@ -128,13 +143,7 @@ export async function runSlice(desk, p, item, signal) {
   task.approvedSettings ??= item.approvedProjectSettings || reviewSettings(p)
   item.run = task
   task.stages ??= []
-  const enter = label => {
-    const at = now(), last = task.stages.at(-1)
-    desk.appLog.info('run.stage', { project:p.id, request:item.id, run:task.id, round:task.round, stage:label,
-      ...(last && !last.ended ? { previous:last.label, seconds:(Date.parse(at) - Date.parse(last.at)) / 1000 } : {}) })
-    if (last && !last.ended) last.ended = at
-    task.stages.push({ label, at, round:task.round })
-  }
+  const enter = stageClock(task, fields => desk.appLog.info('run.stage', { project:p.id, request:item.id, run:task.id, ...fields }))
   const stage = async label => {
     signal.throwIfAborted()
     enter(label)

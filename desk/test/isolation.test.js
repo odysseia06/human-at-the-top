@@ -72,7 +72,7 @@ test('a provider session reaches only the HATT tool endpoint and its listed doma
   // Never expose a real sign-in to this fixture.
   const previous=process.env.CLAUDE_CONFIG_DIR
   const config=folder(t)
-  writeFileSync(path.join(config,'.credentials.json'),'{}')
+  writeFileSync(path.join(config,'.credentials.json'),JSON.stringify({claudeAiOauth:{accessToken:'access-fixture',expiresAt:Date.now()+3600000}}))
   writeFileSync(path.join(config,'settings.json'),'{}')
   process.env.CLAUDE_CONFIG_DIR=config
   try {

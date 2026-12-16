@@ -225,7 +225,8 @@ require('node:fs').writeFileSync(${JSON.stringify(marker)},'')
 process.stdout.write(JSON.stringify({args:process.argv.slice(2),environment:Object.entries(process.env)}))`)
   chmodSync(path.join(bin,'codex'),0o755)
   for(const name of ['claude','tool'])writeFileSync(path.join(bin,name),'')
-  writeFileSync(path.join(config,'.credentials.json'),'{}')
+  // A fake sign-in: the session gets a copy without its refresh token in its scratch.
+  writeFileSync(path.join(config,'.credentials.json'),JSON.stringify({claudeAiOauth:{accessToken:'access-fixture',refreshToken:'refresh-fixture',expiresAt:Date.now()+3600000}}))
   const saved=Object.fromEntries(Object.keys(systemEnv()).concat('CLAUDE_CONFIG_DIR').map(key=>[key,process.env[key]]))
   t.after(()=>{for(const [key,value] of Object.entries(saved))value===undefined?delete process.env[key]:process.env[key]=value})
   for(const key of Object.keys(saved))delete process.env[key]
@@ -254,7 +255,7 @@ process.stdout.write(JSON.stringify({args:process.argv.slice(2),environment:Obje
   await assert.rejects(launch('codex','codex',['exec','-'],{home:hatt},config),error=>error.message===loginNeeded)
   assert.equal(existsSync(marker),false)
   mkdirSync(path.join(hatt,'codex-account'))
-  writeFileSync(path.join(hatt,'codex-account','auth.json'),'{}')
+  writeFileSync(path.join(hatt,'codex-account','auth.json'),'{"auth_mode":"apikey","OPENAI_API_KEY":"sk-fixture"}')
   compare(await launch('codex','codex',['exec','-'],{home:hatt,write:true,endpoint},config),'codex-endpoint')
   compare(await launch('codex','codex',['exec','-'],{home:hatt},config),'codex-plain')
 })

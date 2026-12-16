@@ -3,7 +3,7 @@ import {face} from './art.js'
 import {createAgents} from './roster.js'
 import {createOverview} from './overview.js'
 import {createWorkspace} from './workspace.js'
-import {createEvidence,reviewEvent} from './evidence.js'
+import {checkStatus,createEvidence,reviewEvent} from './evidence.js'
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {createPlaytests} from './playtests.js'
@@ -228,7 +228,7 @@ function runEvidence(i) {
       ${author(reviewEvent(i.events,v))}<b>${roles[v.role]}</b>
       <span class="tag ${v.verdict==='approve'?'green':'red'}">${v.verdict==='approve'?'Approved':'Changes requested'}</span></div>
       <p>${esc(v.summary)}</p>${v.findings.map(f=>warn(f)).join('')}</article>`).join('')}
-    ${latest ? `<details><summary>Local check · ${latest.status==='error'?(latest.cause==='timeout'?'timed out':'could not run'):latest.status}${latest.seconds==null?'':' · '+latest.seconds.toFixed(1)+'s'} · ${short(latest.head)}</summary><pre>${esc(latest.output)}</pre></details>`:''}
+    ${latest ? `<details><summary>Local check · ${esc(checkStatus(latest))}${latest.seconds==null?'':' · '+latest.seconds.toFixed(1)+'s'} · ${short(latest.head)}</summary><pre>${esc(latest.output)}</pre></details>`:''}
     <p>Remote CI unknown. ${i.config.check.length?'Required command on this run':'No local check configured.'}</p>
     ${i.config.check.length?`<code>${esc(JSON.stringify(i.config.check))}</code>`:''}
     <p class="path">Worker clone<br>${esc(r.dir)}</p>${globalView.rounds(i)}`

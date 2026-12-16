@@ -10,12 +10,12 @@ import { invocation, decode, verdict, invoke, toolBatch } from '../agents.js'
 import { usage, SpawnLog } from '../log.js'
 import { face } from '../../web/art.js'
 import { turkishNames } from '../../web/names.js'
-import { commit, git, linux, localSandbox, revision, windows } from '../process.js'
-import { checkSlice, uniqueFindings } from '../workflow.js'
+import { commit, git, linux, localSandbox, revision, run, windows } from '../process.js'
+import { checkSlice, stageClock, uniqueFindings } from '../workflow.js'
 import { serverFor } from '../server.js'
 import { inspectTests } from '../workspace.js'
 import { stagesFor } from '../../web/workspace.js'
-import { reviewEvent, trialRow, verdict as trialVerdict } from '../../web/evidence.js'
+import { createEvidence, reviewEvent, trialRow, verdict as trialVerdict } from '../../web/evidence.js'
 import { setupSample } from '../sample.js'
 import { defaultsFor,policyFor,permitted } from '../policy.js'
 import { applyEdit } from '../sandbox.js'
@@ -98,6 +98,19 @@ test('only a final duplicate of the required offline check can be deferred',()=>
   assert.equal(can(ops,2),false)
 })
 
+test('the app log records each session’s tools mode when it starts',async t=>{
+  const w=await workspace(t,async()=>({text:'Report'}))
+  const policy=profile(w,'reader')
+  const started=()=>readFileSync(path.join(w.desk.home,'logs','app.jsonl'),'utf8').trim().split('\n')
+    .map(line=>JSON.parse(line)).filter(entry=>entry.event==='session.start')
+  for(const [tools,calls,mode] of [['strict',24,'strict'],['full',200,'full'],['full',0,'none']]) {
+    await saveProfile(w,'reader',{...policy,environment:'clone',tools,budget:{...policy.budget,calls}})
+    await w.call('dispatch',manual)
+    await until(()=>started().length===['strict','full','none'].indexOf(mode)+1 && !w.desk.jobs.size)
+    assert.equal(started().at(-1).tools,mode)
+  }
+})
+
 test('approval is scoped, one time, cancellable, and does not silently grant read',async t=>{
   let count=0
   const w=await workspace(t,async()=>{count++;return {text:'Report'}})
@@ -177,17 +190,18 @@ async function rpc(url,method,params) {
   return (await response.json()).result
 }
 test('profiles cannot disable the outer sandbox or grant a shell access to a provider',()=>{
-  const args=kind=>sandboxArgs({kind,binary:path.resolve('bin',kind),scratch:'scratch',login:'claude-login',account:'hatt-login'}).join(' ')
+  const args=kind=>sandboxArgs({kind,binary:path.resolve('bin',kind),scratch:'scratch',config:'scratch/claude-config',account:'hatt-login'}).join(' ')
   for(const kind of ['command','custom','codex','claude']) {
     assert.match(args(kind),/windows.sandbox="mxc"/)
     assert.match(args(kind),/":minimal"="read",":workspace_roots"="read"/)
   }
   assert.match(args('codex'),/"hatt-login"="write"/)
   assert.match(args('codex'),/"chatgpt.com"="allow"/)
-  assert.doesNotMatch(args('codex'),/anthropic|claude-login/)
-  assert.match(args('claude'),/"claude-login"="read"/)
+  // A session holds no refresh token, so it never needs Codex's token host.
+  assert.doesNotMatch(args('codex'),/anthropic|claude-config|auth\.openai\.com/)
   assert.match(args('claude'),/"api.anthropic.com"="allow"/)
-  assert.doesNotMatch(args('claude'),/chatgpt|hatt-login/)
+  // Claude Code's config folder, with the copy of its sign-in, is inside the session's scratch.
+  assert.doesNotMatch(args('claude'),/chatgpt|hatt-login|claude-config|credentials/)
   for(const kind of ['command','custom']) {
     if(linux) {
       assert.match(args(kind),/allow_local_binding=false .*network\.domains=\{\}/)
@@ -1877,6 +1891,53 @@ test('only a completed command with its own exit code counts as a failed check',
   const cancelled=new AbortController()
   cancelled.abort()
   await assert.rejects(check({message:'Cancelled by operator.',exitCode:null},undefined,cancelled.signal))
+  // Killed by a signal after it started: stopped, not a failure and not a start problem.
+  const killed=await check({message:'node exited SIGKILL',exitCode:null,signal:'SIGKILL'})
+  assert.deepEqual([killed.status,killed.cause],['error','stopped'])
+  assert.match(killed.output,/^The check was stopped by SIGKILL after it started\./)
+  const unstarted=await check({message:'spawn fixture-check ENOENT',exitCode:null,signal:null})
+  assert.match(unstarted.output,/^The check could not start\./)
+  // The follow-up probe runs with the run's signal, so cancelling stops it too.
+  const stopping=new AbortController()
+  let seen
+  const probing=check({message:'exited 1',exitCode:1},async({signal})=>{
+    seen=signal
+    stopping.abort()
+    signal.throwIfAborted()
+  },stopping.signal)
+  await assert.rejects(probing,{name:'AbortError'})
+  assert.equal(seen,stopping.signal)
+})
+
+test('a run process reports a signal from outside as a stop after the start',async t=>{
+  const dir=temp(t)
+  const error=await run(dir,process.execPath,['-e','process.kill(process.pid,"SIGTERM")'],{captureFailure:true}).catch(error=>error)
+  if(process.platform==='win32')assert.equal(error.exitCode,1)
+  else assert.deepEqual([error.exitCode,error.signal],[null,'SIGTERM'])
+  const missing=await run(dir,path.join(dir,'missing-program'),[],{captureFailure:true}).catch(error=>error)
+  assert.deepEqual([missing.exitCode,missing.signal],[null,null])
+})
+
+test('a stage left open by a crash keeps an unknown end, so downtime never counts as stage time',()=>{
+  const hourAgo=new Date(Date.now()-3600000).toISOString()
+  const task={round:0,stages:[{label:'Preparing isolated checkout',at:hourAgo,ended:hourAgo,round:0},{label:'Running checks',at:hourAgo,round:0}]}
+  const logged=[]
+  const enter=stageClock(task,fields=>logged.push(fields))
+  enter('Independent reviews')
+  const [, crashed, next]=task.stages
+  assert.deepEqual([crashed.ended,crashed.interrupted,next.label],[undefined,true,'Independent reviews'])
+  assert.deepEqual(logged,[{round:0,stage:'Independent reviews'}])
+  enter('Waiting for the owner')
+  assert.ok(Date.parse(next.ended)-Date.parse(next.at)<60000)
+  assert.equal(logged[1].previous,'Independent reviews')
+})
+
+test('the tests view names a check that timed out or was stopped, like the request view',()=>{
+  const evidence=createEvidence({esc:value=>String(value),btn:()=>'',nav:()=>'',short:value=>value})
+  const shown=check=>/Local check · ([^·]+) ·/.exec(evidence.render({id:1,run:{checks:[{head:'h',output:'x',...check}]}},
+    {head:'h',files:[],daybook:null}))[1].trim()
+  assert.deepEqual([{status:'error',cause:'timeout'},{status:'error',cause:'stopped'},{status:'error',cause:'environment'},{status:'failed'}].map(shown),
+    ['timed out','stopped','could not run','failed'])
 })
 
 test('pause, drain, cancel and restart do not launch queued or interrupted calls',async t=>{

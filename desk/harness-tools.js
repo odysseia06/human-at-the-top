@@ -14,6 +14,10 @@ import path from 'node:path'
 // sandbox. HATT's separate command tool is then not offered. Custom CLIs ignore both.
 export const fullTools=policy=>policy.environment!=='docker' && policy.tools==='full' && policy.budget.calls>0
 export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell==='sandbox' && policy.tools!=='full' && policy.budget.calls>0
+// The tools mode a session of this harness runs with: none without tool calls or while
+// agents are selected. A Full request that this computer refuses fails the session instead.
+export const toolsMode=(tool,policy,phase)=>!harnesses[tool] || !policy?null:
+  !policy.budget?.calls || phase==='route'?'none':fullTools(policy)?'full':'strict'
 // Only an adapter that opted in, on a backend verified as the boundary, runs Full.
 // A saved Full setting elsewhere fails with the reason rather than running Strict.
 const fullReady=(tool,backend,env)=>!!harnesses[tool]?.full && !!backend?.fullTools?.(env)

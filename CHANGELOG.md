@@ -10,6 +10,7 @@
 - Manage requests across local Git projects from a shared board. The queue stays active when the window closes to the system tray.
 - Assign implementation and review to Claude Code, Codex or a custom agent. Set project-specific file permissions, tool access and usage limits.
 - Choose **Full tools** per agent type to give Claude Code and Codex their own shell, search and edit tools inside the session sandbox. HATT does not approve each command, edits still pass the import checks and every merge needs your approval. The default **Strict** mode keeps HATT's scoped tools. Full is unavailable on Windows until it is verified there.
+- Give each Claude Code and Codex session a copy of the login without its refresh token. Commands in a session can read an access token that expires, or a Codex API key, but cannot renew the login. Codex sessions no longer reach `auth.openai.com`. An expired Claude Code sign-in stops the session before launch.
 - Run the project's installed Rust and Node toolchains offline in the local sandbox for checks, the Codex shell and Full sessions.
 - Leave untracked files that the project's ignore rules exclude, such as build output, out of the import.
 - Choose searchable excerpts for long tool replies or ranked search across replies and scoped files. Each agent gets a private session, and the run log reports lookups, indexed content and bytes.
@@ -21,7 +22,7 @@
 ### Review and merge
 
 - Run a project check and two independent reviews on the same commit. Approve a local fast-forward merge after inspecting the patch.
-- See when a check timed out or could not run. The run stops before the reviews and no repair is requested, because the patch has no result.
+- See when a check timed out, was stopped by a signal or could not run. The run stops before the reviews and no repair is requested, because the patch has no result.
 - Add private notes to plans and diffs, compare versions and choose which comments to include in a revision.
 - Retry an interrupted independent review once when the commit and supporting evidence still match.
 
