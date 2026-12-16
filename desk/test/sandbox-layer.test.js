@@ -23,7 +23,7 @@ const windowsEnv={...linuxEnv,PATH:F+'/winbin:'+F+'/bin:/usr/bin:/bin',SystemRoo
   'ProgramFiles(x86)':F+'/pf86',ProgramData:F+'/data'}
 const tool={named:F+'/bin/tool',binary:F+'/bin/tool'}
 const claude={kind:'claude',named:F+'/bin/claude',binary:F+'/bin/claude',args:['-p']}
-const codex={kind:'codex',named:F+'/bin/codex',binary:F+'/bin/codex',args:['exec','-'],harness:{account:F+'/hatt-home/codex-account'}}
+const codex={kind:'codex',named:F+'/bin/codex',binary:F+'/bin/codex',args:['exec','-'],harness:{account:scratch+'/codex-home'}}
 const common={
   'command-read':{...tool,args:['-c','echo hi']},
   'command-write':{...tool,args:['-c','echo hi'],write:true},

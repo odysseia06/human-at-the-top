@@ -2,7 +2,7 @@ import {existsSync,readdirSync,readFileSync,lstatSync,realpathSync} from 'node:f
 import path from 'node:path'
 import {root} from './process.js'
 import {projectDecisions} from './decisions.js'
-import {harnesses} from './harnesses.js'
+import {sessionShell} from './harness-tools.js'
 
 const projectsDir=path.resolve(process.env.HATT_PROJECTS||path.join(root,'..'))
 export const vaultRoot=process.env.HATT_VAULT||path.join(projectsDir,'obsidian/everything-vault')
@@ -149,7 +149,7 @@ export function hints(desk,p,item,config) {
     const type=pool.types.find(t=>t.id===g.typeId && t.version===g.typeVersion)
     return type && type.policy.environment===g.environment && pool.connections.some(c=>
       c.id===g.connectionId && c.version===g.connectionVersion && (c.tool==='custom'? !g.execution :
-        g.execution==='harness' && g.shell===(!!harnesses[c.tool]?.shell && type.policy.environment!=='docker' && type.policy.codexShell==='sandbox' && type.policy.budget.calls>0)))
+        g.execution==='harness' && g.shell===sessionShell(c.tool,type.policy)))
   }).slice(0,30).map(({role,typeId,connectionId,runs,failed,accepted,first,helpful,noise,conflicts,reviews,rated,rating,seconds,complexity,regressions})=>
     ({role,typeId,connectionId,runs,failed,accepted,first,helpful,noise,conflicts,reviews,rated,rating,seconds,complexity,regressions}))
 }

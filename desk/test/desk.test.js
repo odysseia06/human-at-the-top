@@ -31,7 +31,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
-import {codexHome,accountEnvironment,hasLogin,isolated,sandboxArgs} from '../isolation.js'
+import {codexHome,accountDir,hasLogin,isolated,sandboxArgs} from '../isolation.js'
 
 function profile(w,id) {
   return structuredClone(w.desk.view(w.p.id).policies[id])
@@ -212,11 +212,10 @@ test('missing HATT login blocks approval and usage without importing credentials
   assert.equal(usage.codex.current,null)
   assert.match(usage.codex.error,/Agents → Connections/)
   assert.equal(existsSync(codexHome(home)),false)
-  const env=accountEnvironment(home)
-  assert.equal(env.CODEX_HOME,path.join(home,'codex-account'))
-  assert.deepEqual(Object.keys(env).filter(k=>/TOKEN|API_KEY|AUTH|SECRET/i.test(k)),[])
+  const account=accountDir(home)
+  assert.equal(account,path.join(home,'codex-account'))
   assert.equal(hasLogin(home),false)
-  writeFileSync(path.join(env.CODEX_HOME,'auth.json'),'fixture')
+  writeFileSync(path.join(account,'auth.json'),'fixture')
   assert.equal((await w.call('view')).isolation.codex,true)
 })
 
@@ -225,7 +224,7 @@ test('local sandbox restricts reads, writes, environment and loopback in offline
   assert.deepEqual(await w.call('sandboxProbe'),{checked:true})
   const home=w.desk.home,dir=path.join(home,'work')
   mkdirSync(dir)
-  const login=path.join(accountEnvironment(home).CODEX_HOME,'auth.json')
+  const login=path.join(accountDir(home),'auth.json')
   writeFileSync(login,'fixture')
   let hits=0
   const server=createServer((req,res)=>{hits++;res.end('local-fixture')})
@@ -318,6 +317,74 @@ test('native sessions run once per agent with isolated files, real tool streams 
   assert.equal(rows[0].tokens,147)
   assert.equal(w.item.run.reviews.length,2)
   assert.doesNotMatch(readFileSync(path.join(w.p.path,'daybook.mjs'),'utf8'),/from CLI/)
+})
+
+test('Full tools sessions get native shells and the session toolchains, and ignored build output stays out of the patch',async t=>{
+  const w=await workspace(t,invoke)
+  writeFileSync(path.join(w.p.path,'.gitignore'),'target/\n*.log\n')
+  await commit(w.p.path,'Ignore build output',true)
+  for(const id of ['worker','planner']) {
+    const policy=profile(w,id)
+    assert.equal(policy.tools,'strict')
+    Object.assign(policy,{tools:'full',codexShell:'sandbox'})
+    await saveProfile(w,id,policy)
+  }
+  if(windows && process.env.HATT_UNVERIFIED_WINDOWS_FULL!=='1') {
+    // Windows declares Full unavailable. The saved setting fails with the reason and nothing runs.
+    w.desk.harnessProcess=async()=>assert.fail('A session started.')
+    await w.edit();await w.approve();await settled(w.desk)
+    assert.match(w.item.error,/Full tools mode is not available on Windows yet/)
+    assert.deepEqual((await w.call('spawns')).map(s=>s.status),['failed'])
+    return
+  }
+  const seen=[]
+  w.desk.harnessProcess=async(dir,tool,args,opts,extra)=>{
+    const work=!seen.length,full=!!extra.toolchain
+    seen.push([tool,full])
+    const events=[]
+    assert.equal(/Use your own shell/.test(opts.input),full)
+    if(full) {
+      assert.ok(extra.toolchain.files.includes('daybook.mjs') && extra.toolchain.project===w.p.path)
+      assert.equal(extra.toolchain.policy.tools,'full')
+    }
+    if(tool==='claude') {
+      const named=args[args.indexOf('--tools')+1].split(',')
+      assert.equal(named.includes('Bash'),full)
+      if(!work)return fakeResult(tool,JSON.stringify(ok))
+      const url=cliUrl(args)
+      assert.deepEqual((await rpc(url,'tools/list')).tools.map(t=>t.name),['list','read','search','process_data',
+        'inspect_result','index_file','search_results','save_note','recall_notes'])
+      appendFileSync(path.join(dir,'daybook.mjs'),'// from a native shell\n')
+      mkdirSync(path.join(dir,'target','debug'),{recursive:true})
+      writeFileSync(path.join(dir,'target','debug','daybook.o'),'binary')
+      writeFileSync(path.join(dir,'build.log'),'log')
+      // The launcher mounts empty folders over protected names while the CLI runs.
+      mkdirSync(path.join(dir,'.git'))
+      const listed=await rpc(url,'tools/call',{name:'list',arguments:{}})
+      assert.ok(!listed.isError,listed.content[0].text)
+      assert.doesNotMatch(listed.content[0].text,/target|build\.log/)
+      rmSync(path.join(dir,'.git'),{recursive:true})
+      events.push({type:'assistant',message:{content:[{id:'b',type:'tool_use',name:'Bash',input:{command:'cargo build'}}]}},
+        {type:'assistant',message:{content:[{id:'e',type:'tool_use',name:'Edit',input:{file_path:'daybook.mjs'}}]}})
+    } else {
+      assert.equal(args[args.indexOf('--sandbox')+1],'hatt-external')
+      assert.ok(!args.includes('shell_tool'))
+      const endpoint=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
+      assert.ok(!(await rpc(endpoint,'tools/list')).tools.some(t=>['command','run_batch','replace','create','remove'].includes(t.name)))
+      for(const type of ['item.started','item.completed'])events.push({type,item:{id:'c',type:'command_execution',command:'node --test'}})
+    }
+    const output=fakeResult(tool,work?'Implementation complete.':JSON.stringify(ok),events)
+    output.trim().split('\n').forEach(opts.onEvent)
+    return output
+  }
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(seen,[['claude',true],['codex',true],['claude',false]])
+  const rows=(await w.call('spawns')).reverse()
+  assert.deepEqual(rows.map(s=>s.shell),['native','native',false])
+  assert.deepEqual(rows.map(s=>s.operations),[3,1,0])
+  assert.deepEqual((await git(w.item.run.dir,['show','--name-only','--format=',w.item.run.head])).split('\n'),['daybook.mjs'])
+  assert.match(await git(w.item.run.dir,['show',w.item.run.head+':daybook.mjs']),/from a native shell/)
 })
 
 test('scoped Codex tools recover from an invalid read and accept line zero inside one CLI process',async t=>{

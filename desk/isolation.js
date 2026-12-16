@@ -7,8 +7,9 @@ import {manifest} from './sandbox.js'
 import {seedRustCache} from './witness-rust-cache.js'
 import {backends} from './backends.js'
 import {harnesses} from './harnesses.js'
+import {freshLogin} from './codex-account.js'
 import {attach,cargoEnvironment,detach,lacksCrates,lacksRust,missingCrates,rustTool,toolchainProfile,windowsNodeCommand,witnessRustTools} from './toolchains.js'
-export {accountEnvironment,codexHome,hasLogin,loginNeeded,signIn} from './harnesses.js'
+export {accountDir,codexHome,hasLogin,loginNeeded,signIn,withLogin} from './harnesses.js'
 
 // What one kind of program may reach besides the workspace and scratch.
 function access(kind,{binary,harness:prepared,script,goRoot,rustRoots=[]},paths) {
@@ -49,7 +50,9 @@ export function launchPlan({backend,paths=path,env={},node,launcher,scratch,kind
     Object.assign(allowed.environment,rustEnvironment(rust,scratch,temp,paths))
     args=['-e',rustScript,'--',rust.cargo,...args]
   }
-  const program=harnesses[kind]?[binary]:backend.program(named,binary)
+  const adapter=harnesses[kind]
+  const program=adapter?[binary]:backend.program(named,binary)
+  if(adapter?.contained)args=adapter.contained(args)
   return backend.launch({...allowed,launcher,scratch,state:paths.join(scratch,'launcher'),temp,writable:write,
     network:allowed.network && {...allowed.network,endpoint},loopback:!!toolchain,command:[...program,...args]},{env,node})
 }
@@ -67,6 +70,7 @@ export const launcherFailure=text=>!!localSandbox?.failure(text)
 // The CLI and command sandboxes are siblings on both platforms. Commands get a fresh empty home,
 // no CLI credentials, no provider proxy and no access to the MCP listener. A command with a
 // toolchain request ({files, project, policy}) also gets the project's Rust and Node profiles.
+// So does a Full tools CLI session, once for all of its native commands.
 export async function isolated(cwd,file,args,options,{kind='command',home,write=false,endpoint,rustScript,rustInputs,toolchain}={}) {
   const backend=localSandbox
   requireThat(backend,'Agent isolation requires Windows 11 or Linux. No host fallback.')
@@ -77,18 +81,22 @@ export async function isolated(cwd,file,args,options,{kind='command',home,write=
   if(kind==='go')requireThat(file==='go' && path.isAbsolute(goRoot) && existsSync(goBinary) &&
     realpathSync.native(goRoot)===goRoot && realpathSync.native(goBinary)===goBinary && lstatSync(goBinary).isFile(),
     'Install Go under Program Files to use the offline Windows runtime.')
+  // A session's copy of the Codex login is discarded, so refresh an old one on the host first.
+  if(kind==='codex')await freshLogin(home,options.seconds)
   const scratch=realpathSync.native(mkdtempSync(path.join(backend.scratchRoot(),'hatt-private-')))
   const deadline=Date.now()+1000*options.seconds
   let profile,capture,links=[]
   try {
     mkdirSync(path.join(scratch,'launcher'))
     mkdirSync(path.join(scratch,'temp'))
-    if(toolchain && kind==='command') {
-      profile=await toolchainProfile({...toolchain,checkout:cwd,scratch,command:file,signal:options.signal,seconds:options.seconds})
-      const node=windows && profile.node && windowsNodeCommand(file,args,profile.node)
+    const command=kind==='command'
+    if(toolchain && (command || harnesses[kind])) {
+      profile=await toolchainProfile({...toolchain,checkout:cwd,scratch,command:command?file:undefined,
+        signal:options.signal,seconds:options.seconds})
+      const node=command && windows && profile.node && windowsNodeCommand(file,args,profile.node)
       if(node)[file,args]=node
     }
-    const named=goBinary || executable(file,profile?.path)
+    const named=goBinary || executable(file,command?profile?.path:[])
     // A rustup proxy (a link on Linux, a copy on Windows) needs a Rust profile.
     // Say why there is none instead of letting the proxy fail in the sandbox.
     if(profile && !profile.rust && rustTool.test(path.basename(named)) &&
@@ -98,7 +106,7 @@ export async function isolated(cwd,file,args,options,{kind='command',home,write=
     const request={backend,env:process.env,node:realpathSync.native(process.execPath),launcher,scratch,
       kind,named,binary,args,write,endpoint,goRoot,rustScript,toolchain:profile}
     const harness=harnesses[kind]
-    if(harness)request.harness=harness.prepare({home})
+    if(harness)request.harness=harness.prepare({home,scratch})
     else if(kind==='rust') {
       const tools=await witnessRustTools(scratch,options)
       const cargoHome=path.join(scratch,'cargo-home')
@@ -120,12 +128,15 @@ export async function isolated(cwd,file,args,options,{kind='command',home,write=
     capture=options.capture || {}
     return await run(cwd,plan.file,plan.args,{...options,capture,environment:plan.environment})
   } catch(error) {
-    // A missing crate or Rust toolchain says nothing about the patch.
-    if(lacksCrates(profile,error,capture))error.toolchain=missingCrates
-    else if(lacksRust(profile,error,capture))error.toolchain=profile.problem
-    if(profile?.notes.length && Number.isInteger(error.exitCode)) {
-      error.notes=profile.notes
-      error.message+='\n'+profile.notes.join('\n')
+    // A missing crate or Rust toolchain says nothing about the patch. A CLI session's
+    // error stream is its own, so judge commands only.
+    if(kind==='command') {
+      if(lacksCrates(profile,error,capture))error.toolchain=missingCrates
+      else if(lacksRust(profile,error,capture))error.toolchain=profile.problem
+      if(profile?.notes.length && Number.isInteger(error.exitCode)) {
+        error.notes=profile.notes
+        error.message+='\n'+profile.notes.join('\n')
+      }
     }
     throw error
   } finally {

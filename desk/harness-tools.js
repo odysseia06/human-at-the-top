@@ -2,7 +2,7 @@ import {createServer} from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {stagedFiles} from './staging.js'
-import {localShell,requireThat,windows} from './process.js'
+import {localSandbox,localShell,requireThat,windows} from './process.js'
 import {isolated,launcherFailure} from './isolation.js'
 import {harnesses} from './harnesses.js'
 import {recordOperation} from './continuity.js'
@@ -10,7 +10,22 @@ import {batchOperations,batchTool,canAnalyze,captureLimit,checkCommand,checkData
   commandReply,dataTool,focusField,shellInput} from './focused-tools.js'
 import path from 'node:path'
 
-export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell==='sandbox' && policy.budget.calls>0
+// Full tools give a harness its own shell, edit and search tools inside the session
+// sandbox. HATT's separate command tool is then not offered. Custom CLIs ignore both.
+export const fullTools=policy=>policy.environment!=='docker' && policy.tools==='full' && policy.budget.calls>0
+export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell==='sandbox' && policy.tools!=='full' && policy.budget.calls>0
+// Only an adapter that opted in, on a backend verified as the boundary, runs Full.
+// A saved Full setting elsewhere fails with the reason rather than running Strict.
+const fullReady=(tool,backend,env)=>!!harnesses[tool]?.full && !!backend?.fullTools?.(env)
+export function fullSession(tool,policy,backend=localSandbox,env=process.env) {
+  if(!harnesses[tool] || !fullTools(policy))return false
+  requireThat(harnesses[tool].full,harnesses[tool].name+' does not support Full tools mode. Choose Strict tools mode.')
+  requireThat(fullReady(tool,backend,env),backend?.fullUnavailable || 'Full tools mode needs the local sandbox.')
+  return true
+}
+// The shell a native session gets: the harness's own, HATT's command tool or none.
+export const sessionShell=(tool,policy,backend=localSandbox,env=process.env)=>!harnesses[tool]?false:
+  fullTools(policy)?fullReady(tool,backend,env) && 'native':!!harnesses[tool].shell && hasShell(policy)
 
 // An aborted call, a denied permission and a launcher error are not diagnostic
 // output from the requested tool. Keep those on the ordinary error path.
@@ -35,17 +50,20 @@ export function harnessTools({config,role,phase,policy,results,journal}) {
     tools.push({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}})
   }
   const harness=harnesses[config[role].tool]
+  // A live shell can swap folders for links at any time. HATT then only reads the
+  // workspace, through checked descriptors, and leaves edits to the native tools.
+  const full=fullSession(config[role].tool,policy)
   if(harness?.shell && hasShell(policy))add('command','Run a '+localShell+' command in a separate offline sandbox scoped to the project snapshot. Each command starts fresh.',{command:shellInput})
   if(harness?.fileTools || results?.focused) {
     add('list','List scoped files by relative prefix.',{prefix:text},[])
     add('read','Read a file, starting at line 1 by default.',{path:text,line:{type:'integer',minimum:1}},['path'])
     add('search','Find a literal in scoped files.',{text,prefix:text},['text'])
-    if(write && harness?.fileTools) {
+    if(write && harness?.fileTools && !full) {
       add('replace','Replace one unique target in a scoped file.',{path:text,find:text,text})
       add('create','Create a new scoped text file.',{path:text,text})
     }
   }
-  if(write)add('remove','Delete a scoped file from this proposal.',{path:text})
+  if(write && !full)add('remove','Delete a scoped file from this proposal.',{path:text})
   const options={web:policy.urls}
   if(policy.environment==='docker')Object.assign(options,{test:policy.tests,install:policy.installs,mcp:policy.servers.map(s=>s.tool)})
   for(const [key,list] of Object.entries(options)) {
@@ -73,6 +91,7 @@ export async function openTools(ctx,tools,operate,count) {
   const base={...ctx,signal,dir:ctx.gateway,
     permission:(key,detail)=>key==='edit'?undefined:ctx.permission(key,detail,signal)}
   const batchSchema=tools.find(t=>t.name==='run_batch')?.inputSchema
+  const listed=()=>stagedFiles(ctx.gateway,ctx.policy,{clone:ctx.dir,keep:ctx.staged,signal})
   function queuedCalls(params) {
     if(params?.name!=='run_batch' || !batchSchema)return 1
     const [key]=batchSchema.required
@@ -107,7 +126,7 @@ export async function openTools(ctx,tools,operate,count) {
       if(ctx.results?.tools.includes(tool)) {
         count(name,name==='index_file' && typeof args.path==='string'?args.path.slice(0,1024):'')
         attempt={op:name,path:args.path}
-        if(name==='index_file')scoped.files=stagedFiles(ctx.gateway,ctx.policy)
+        if(name==='index_file')scoped.files=await listed()
         const text=ctx.results.request(name,args,scoped)
         recordOperation(ctx.journal,attempt)
         return {content:[{type:'text',text}]}
@@ -121,7 +140,7 @@ export async function openTools(ctx,tools,operate,count) {
       const op={...args,op:name}
       count(name,op.path||op.prefix||'')
       attempt=op
-      scoped.files=stagedFiles(ctx.gateway,ctx.policy)
+      scoped.files=await listed()
       if((ctx.results && ['command','test','install','process_data','mcp'].includes(name)) ||
         (ctx.journal && name==='mcp'))capture={}
       if(name==='command') {
@@ -186,9 +205,18 @@ export async function openTools(ctx,tools,operate,count) {
       send(200,{jsonrpc,id,error:{code:-32601,message:'Unknown method'}})
     }catch {send(400)}
   })
-  server.listen(0,'127.0.0.1')
-  await once(server,'listening')
-  return {url:'http://127.0.0.1:'+server.address().port+token,async close(){
+  // The session may reach only this address (see backends.js), so other local
+  // services on the usual loopback address stay out of its reach.
+  for(let attempt=1;;attempt++) {
+    server.listen(0,localSandbox?.endpointHost() || '127.0.0.1')
+    try {
+      await once(server,'listening')
+      break
+    } catch(error) {
+      if(attempt===3)throw error
+    }
+  }
+  return {url:'http://'+server.address().address+':'+server.address().port+token,async close(){
     controller.abort()
     server.close()
     server.closeAllConnections()

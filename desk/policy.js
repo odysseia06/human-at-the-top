@@ -4,7 +4,7 @@ export const baseImage='node:24.17.0-bookworm-slim'
 export function defaultsFor(role) {
   const lead=role==='planner', write=role==='worker'
   return {
-    environment:write?'clone':'native',codexShell:'off', image:baseImage,cpus:2,memory:1024,
+    environment:write?'clone':'native',codexShell:'off',tools:'strict', image:baseImage,cpus:2,memory:1024,
     access:{read:'allow',edit:write?'allow':'deny',test:role==='reader'?'deny':'allow',
       install:write?'ask':'deny',web:lead||write?'ask':'deny',spawn:lead?'allow':'deny',mcp:'deny',analyze:analyzePermission()},
     paths:[], exclude:[], tests:[], installs:[], urls:[], servers:[],
@@ -18,7 +18,7 @@ export function defaultsByType(config,library) {
   return Object.fromEntries(library.types.map(t=>{
     const policy=config.profiles?.[t.id] || defaultsFor(t.role)
     const {context}=policy
-    return [t.id, {...policy,access:{...policy.access,analyze:analyzePermission(policy.access.analyze)},
+    return [t.id, {...policy,tools:policy.tools??'strict',access:{...policy.access,analyze:analyzePermission(policy.access.analyze)},
       context:{...context,resultMode:resultMode(context.resultMode),continuity:continuity(t.role,context.continuity)}}]
   }))
 }
@@ -69,6 +69,7 @@ export function policyFor(role,raw) {
   const policy=defaultsFor(role)
   policy.environment=pick(raw.environment,role==='worker'?['clone','docker']:['native','clone','docker'],'execution environment')
   policy.codexShell=pick(raw.codexShell??'off',['off','sandbox'],'Codex shell access')
+  policy.tools=pick(raw.tools??'strict',['strict','full'],'tools mode')
   policy.image=string(raw.image,240)
   requireThat(/^[a-z0-9][a-z0-9_.:/@-]*$/.test(policy.image),'Enter a local Docker image name, tag or digest.')
   policy.cpus=limit(raw.cpus,0.25,16,'CPUs',false)
@@ -119,9 +120,10 @@ export function resolvePolicy(config,lib,type,overrides={}) {
     return {...policy,context:{...policy.context,continuity:continuity(ref.role,policy.context.continuity)}}
   }
   const base=of(overrides.permissions || type.id)
-  const {environment,image,cpus,memory,codexShell='off'}=of(overrides.environment || type.id)
+  // Full tools travel with the environment. Profiles saved before the choice existed stay strict.
+  const {environment,image,cpus,memory,codexShell='off',tools='strict'}=of(overrides.environment || type.id)
   const {context}=of(overrides.context || type.id)
-  return structuredClone({...base,environment,image,cpus,memory,codexShell,
+  return structuredClone({...base,environment,image,cpus,memory,codexShell,tools,
     access:{...base.access,analyze:analyzePermission(base.access.analyze)},
     context:{...context,resultMode:resultMode(context.resultMode)},budget:of(overrides.budget || type.id).budget})
 }

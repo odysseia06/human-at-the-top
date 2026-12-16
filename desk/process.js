@@ -27,19 +27,26 @@ export function string(value, max = 8000, optional = false) {
 // Pure lookup, so the Windows rules can be checked anywhere. Windows starts only
 // .exe and .com files for a bare name. An extensionless or .cmd shim found there
 // (npm installs both) cannot be spawned without a shell, so name it instead.
+// A dot alone is no extension: python3.12 still means python3.12.exe.
+const script = /\.(?:cmd|bat)$/i
 export function findExecutable(name, dirs, { win = windows, exists = existsSync, paths = path } = {}) {
-  if (paths.isAbsolute(name)) return name
+  const refuse = (file, where = '') => new Error(`${name}${where} is a script (${file}), which HATT cannot start on Windows. Install a native ${paths.basename(name).replace(script, '')}.exe or enter the absolute path of one.`)
+  if (paths.isAbsolute(name)) {
+    if (win && script.test(name)) throw refuse(name)
+    return name
+  }
   requireThat(/^[\w.-]+$/.test(name), 'Enter an executable on PATH or its absolute path.')
-  const suffixes = !win ? [''] : paths.extname(name) ? [''] : ['.exe', '.com']
+  const native = !win || /\.(?:exe|com)$/i.test(name)
+  const suffixes = native ? [''] : script.test(name) ? [] : ['.exe', '.com']
   let shim
   for (const dir of dirs.filter(dir => paths.isAbsolute(dir))) {
     for (const suffix of suffixes) {
       const candidate = paths.join(dir, name + suffix)
       if (exists(candidate)) return candidate
     }
-    if (win && !shim && !paths.extname(name)) shim = ['', '.cmd', '.bat', '.ps1'].map(suffix => paths.join(dir, name + suffix)).find(exists)
+    if (!native && !shim) shim = (script.test(name) ? [''] : ['', '.cmd', '.bat', '.ps1']).map(suffix => paths.join(dir, name + suffix)).find(exists)
   }
-  if (shim) throw new Error(`${name} on PATH is a script (${shim}), which HATT cannot start on Windows. Install a native ${name}.exe or enter the absolute path of one.`)
+  if (shim) throw refuse(shim, ' on PATH')
   throw new Error(`Cannot find ${name} on PATH. Check the installation and restart the app.`)
 }
 // A toolchain profile can put its folders ahead of the owner's PATH.

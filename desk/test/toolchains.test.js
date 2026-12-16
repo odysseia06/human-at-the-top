@@ -112,7 +112,15 @@ test('Windows runs npm and npx through node.exe and refuses script shims for bar
   assert.throws(()=>find('npm',['C:\\N']),/npm on PATH is a script \(C:\\N\\npm\), which HATT cannot start on Windows/)
   assert.throws(()=>find('codex',['C:\\A']),/codex on PATH is a script \(C:\\A\\codex\.cmd\)/)
   assert.throws(()=>find('docker',['C:\\N']),/Cannot find docker on PATH/)
-  assert.equal(find('C:\\N\\npm.cmd',[]),'C:\\N\\npm.cmd')
+  // A dot alone is no extension, and scripts are refused by name or path.
+  files.add('C:\\P\\python3.12.exe').add('C:\\P\\tool.v2.cmd').add('C:\\P\\Tool.EXE')
+  assert.equal(find('python3.12',['C:\\P']),'C:\\P\\python3.12.exe')
+  assert.equal(find('Tool.EXE',['C:\\P']),'C:\\P\\Tool.EXE')
+  assert.throws(()=>find('tool.v2',['C:\\P']),/tool\.v2 on PATH is a script \(C:\\P\\tool\.v2\.cmd\)/)
+  assert.throws(()=>find('npm.cmd',['C:\\N']),/npm\.cmd on PATH is a script \(C:\\N\\npm\.cmd\).*Install a native npm\.exe/)
+  for(const file of ['C:\\N\\npm.cmd','C:\\N\\build.BAT'])
+    assert.throws(()=>find(file,[]),/is a script .*which HATT cannot start on Windows/)
+  assert.equal(findExecutable('/n/run.cmd',[],{win:false,paths:path.posix}),'/n/run.cmd')
   // Linux keeps extensionless programs.
   assert.equal(findExecutable('npm',['/n'],{win:false,exists:file=>file==='/n/npm',paths:path.posix}),'/n/npm')
 })

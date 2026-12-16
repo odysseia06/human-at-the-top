@@ -60,9 +60,11 @@ export async function invoke(call,execute=isolated) {
   const args=custom ? profile.args.map(arg=>arg.replace(/\{(model|effort|mode|role|phase)\}/g,(_,k)=>vars[k]))
     : invocation(profile,writes,{...native,usd:call.remainingUsd})
   try {
+    // A Full session gets the project's toolchains once, for all of its native commands.
+    const toolchain=native?.full?{files:[...call.files],project:call.project,policy:call.policy}:undefined
     const output=await execute(call.gateway,custom?profile.program:profile.tool,args,
       {input:instructions(call),signal,seconds:60*config.minutes,max:32*1024*1024,captureFailure:true,
-       onEvent:native?.onEvent},{kind:profile.tool,home:call.home,write:!!native?.writes,endpoint:native?.url})
+       onEvent:native?.onEvent},{kind:profile.tool,home:call.home,write:!!native?.writes,endpoint:native?.url,toolchain})
     return custom && profile.format==='text'?{text:output}:decode(profile.tool,output)
   } catch(error) {
     if(error.stdout) {

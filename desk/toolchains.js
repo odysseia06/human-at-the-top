@@ -257,6 +257,9 @@ export async function dependencyLinks({files,checkout,project,signal}) {
 // Read-only dependencies appear at the matching place in the copy through a link
 // (a junction on Windows). The sandbox may read the target but never write it.
 // The copy is canonical, so each link's folder must keep its own real path.
+// Links HATT made and has not removed yet. A listing of a live workspace skips
+// exactly these, whatever the project's ignore rules say.
+export const attached=new Set()
 export function attach(links) {
   const made=[]
   try {
@@ -264,6 +267,7 @@ export function attach(links) {
       requireThat(realpathSync.native(path.dirname(link.at))===path.dirname(link.at),'The copy moved before its dependencies were linked.')
       symlinkSync(link.target,link.at,process.platform==='win32'?'junction':'dir')
       made.push(link)
+      attached.add(link.at)
     }
   } catch(error) {
     detach(made)
@@ -277,6 +281,7 @@ export function attach(links) {
 // copy afterwards deletes links without following them.
 export function detach(links) {
   for(const {at,target} of links) {
+    attached.delete(at)
     try {
       const parent=path.dirname(at)
       if(realpathSync.native(parent)!==parent || !lstatSync(at,{throwIfNoEntry:false})?.isSymbolicLink())continue
@@ -285,9 +290,10 @@ export function detach(links) {
   }
 }
 
-// Host state for one command's toolchains. Call after the scratch folder exists.
-// A project that merely contains Cargo.toml still runs non-Rust commands when no
-// Rust toolchain is installed; the reason is kept for a Rust command.
+// Host state for one command's toolchains, or a whole CLI session's when command is
+// absent. Call after the scratch folder exists. A project that merely contains
+// Cargo.toml still runs non-Rust commands when no Rust toolchain is installed; the
+// reason is kept for a Rust command. A session always gets Node, which agents run directly.
 export async function toolchainProfile({files,checkout,scratch,project,policy,command,signal,seconds}) {
   const profile={read:[],path:[],environment:{},links:[],notes:[],rust:false,problem:''}
   const add=part=>{
@@ -311,7 +317,7 @@ export async function toolchainProfile({files,checkout,scratch,project,policy,co
       profile.problem=error.message
     }
   }
-  if(files.some(name=>/(?:^|\/)package\.json$/.test(name)) || nodeTool.test(path.basename(command))) {
+  if(files.some(name=>/(?:^|\/)package\.json$/.test(name)) || !command || nodeTool.test(path.basename(command))) {
     const node=await nodeBinary(path.join(scratch,'temp'),signal)
     if(node) {
       const part=nodeProfile({node,...nodeTools(node),scratch})
