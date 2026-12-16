@@ -21,6 +21,17 @@ const pair=content=>'<div class="pair">'+content+'</div>'
 const entries=(obj,fn)=>Object.entries(obj).map(([key,label])=>fn(key,label)).join('')
 const lineList=x=>x.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
 const options=x=>Object.fromEntries(x.map(t=>[t.id,t.name]))
+const fullRisk='Commands in a Full session, tests and installs included, run without approval and can read that harness’s login. Downloads are blocked, but the provider’s own domains are reachable. Custom CLIs and Docker always run Strict.'
+// The profile default. Full sessions count every native command, search and edit as a call.
+const strictCalls=24,fullCalls=200
+const fullPermissions='Run tests and Install dependencies cover HATT’s Docker tools only. They do not limit commands in a Full session.'
+// A session gets no tools with a zero call limit or while it selects agents.
+const toolless=r=>!r.policy.budget.calls || r.phase==='route'
+// A Full profile whose harness session never started, for example where Full is unavailable.
+const requestedFull=r=>!r.demo && r.tool!=='custom' && r.policy.environment!=='docker' && r.policy.tools==='full' && !toolless(r)
+const listed=names=>names.length>1?names.slice(0,-1).join(', ')+' and '+names.at(-1):names[0]||'supported CLIs'
+// How a session started, from its record. Strict sessions without a shell stay plain native sessions.
+export const sessionKind=r=>r.execution!=='harness'?'':r.shell==='native'?'Full tools':r.shell?'Sandboxed shell':'Native session'
 
 export function controls({read,esc,btn,section,field,area,select,modal,api,notice,go,refresh,warn}) {
   const types=()=>read().state.library.types
@@ -31,6 +42,27 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
   const item=(text,value)=>`<div class="controlRow"><span>${text}</span><b>${value}</b></div>`
   const lines=(title,k,list,hint)=>area(title,k,list.join('\n'),2,false,hint)
   const json=(title,k,list,hint)=>lines(title,k,list.map(x=>JSON.stringify(x)),hint)
+  // From the worker's view data: Full availability, the sandbox's network and the adapters.
+  const fullStatus=()=>read().state.tools || {available:true,reason:null,network:null,harnesses:[]}
+  const harnessName=id=>fullStatus().harnesses.find(h=>h.id===id)?.name
+  const fullNames=()=>listed(fullStatus().harnesses.filter(h=>h.full).map(h=>h.name))
+  const fullNote=()=>'Strict keeps the agent on HATT’s scoped tools. Full tools gives '+fullNames()+' their own shell, search and edit tools inside the session sandbox, and HATT does not approve each command. Edits are still checked before import, and nothing merges without you.'
+  // The mode a profile gives a session: full, strict, or none without tool calls.
+  const applied=(env,tool,calls)=>!calls?'none':env.environment==='docker' || tool==='custom' || env.tools!=='full'?'strict':'full'
+  const appliedNames={full:'Full tools',strict:'Strict',none:'No tools'}
+  // The tools mode in words, for one harness or any of them.
+  function toolsMode(env,tool,calls) {
+    const mode=applied(env,tool,calls)
+    if(mode==='none')return 'No tools · The tool call limit is 0'
+    if(env.environment==='docker')return 'Strict · Docker runs approved commands only'
+    if(tool==='custom')return 'Strict · Custom CLIs use HATT’s tool protocol'
+    if(mode==='strict')return 'Strict · HATT’s scoped tools'
+    const who=harnessName(tool)?harnessName(tool)+' uses its':fullNames()+' use their'
+    return 'Full tools · '+who+' own shell and edit tools'+(fullStatus().available?'':' · Unavailable on this computer')
+  }
+  const fullBlocked=(env,tool,calls)=>applied(env,tool,calls)==='full' && !fullStatus().available
+  const raises=(p,tools,environment)=>tools==='full' && environment!=='docker' && p.tools!=='full' && p.budget.calls===strictCalls
+  const raiseNote=on=>on?'Tool calls rise from '+strictCalls+' to '+fullCalls+' when you save. Change the limit under Run budget.':''
   let probe
   function render() {
     const type=chosen(),p=get(type.id),b=p.budget,c=p.context
@@ -46,10 +78,12 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       <p>${p.environment==='docker'?esc(p.image)+' · '+p.cpus+' CPUs · '+n(p.memory)+' MiB · Offline commands':
         p.environment==='clone'?'Edits stay in a separate checkout. Project checks run in a fresh offline sandbox.':
         'Read-only sessions receive a scoped snapshot of the current checkout.'}</p>
-      <p>Codex shell · ${p.environment==='docker'?'Off for Docker':p.codexShell==='sandbox'?'Sandboxed local commands':'Off'}</p></div>
+      <p>Tools · ${toolsMode(p,undefined,b.calls)}</p>${fullBlocked(p,undefined,b.calls)?warn(fullStatus().reason):''}
+      ${p.environment!=='docker' && p.tools==='full'?'':`<p>Codex shell · ${p.environment==='docker'?'Off for Docker':p.codexShell==='sandbox'?'Sandboxed local commands':'Off'}</p>`}</div>
       ${section('Tool permissions',edit('permissions'))}
       <div class="panel controlRows">${entries(rights,(k,v)=>item(v,tag(p.access[k])))}
       ${item('Commit, merge or push',tag('deny'))}</div>
+      ${applied(p,undefined,b.calls)==='full'?`<p class="controlNote">${fullPermissions}</p>`:''}
       <p class="controlNote">${p.paths.length?'Included paths · '+esc(p.paths.join(', ')):'All eligible paths'} · ${p.exclude.length} exclusions · ${p.urls.length} web pages · ${p.servers.length} MCP tools</p>
       </section><section>
       ${section('Context window',edit('context'))}
@@ -74,10 +108,19 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
     if(key==='environment') {
       const opts={...environments}
       if(role==='worker')delete opts.native
+      const docker=p.environment==='docker',full=p.tools==='full',{available,reason,network}=fullStatus()
+      // A saved Full choice stays selectable where it cannot run, so the owner can see and change it.
+      const fullOption=`<option value="full"${full?' selected':''}${available||full?'':' disabled'}>Full tools · own shell and edit tools${available?'':' · unavailable here'}</option>`
       return select('Workspace','environment',opts,p.environment)+
-        '<p>The local sandbox isolates every agent with a temporary copy of approved files. Built-in connections can reach provider domains and local services. Checks run offline in a separate sandbox or Docker.</p>'+
-        select('Codex shell outside Docker','codexShell',{off:'Off · scoped file tools',sandbox:'On · sandboxed local commands'},p.codexShell)+
-        '<p>The shell can run local commands beyond the tool list. It uses a network-disabled sandbox with read-only files for non-workers. Commands run in PowerShell on Windows and Bash on Linux. Docker profiles always use approved commands only.</p>'+
+        '<p>The local sandbox isolates every agent with a temporary copy of approved files. '+(network?esc(network)+' ':'')+'Checks run offline in a separate sandbox or Docker.</p>'+
+        `<div class="toolsChoice"${docker?' hidden':''}><label>Tools<select name="tools"${docker?' disabled':''}>
+        <option value="strict"${full?'':' selected'}>Strict · HATT’s scoped tools</option>${fullOption}</select></label>
+        <p>${esc(fullNote())}</p><p>${fullRisk}</p>${available?'':warn(reason)}
+        <p class="info" id="fullCalls" aria-live="polite"${raises(p,p.tools,p.environment)?'':' hidden'}>${raiseNote(raises(p,p.tools,p.environment))}</p></div>`+
+        `<div class="codexShell"${full && !docker?' hidden':''}>`+
+        `<label>Codex shell outside Docker<select name="codexShell"${full && !docker?' disabled':''}>`+
+        `<option value="off"${p.codexShell==='sandbox'?'':' selected'}>Off · scoped file tools</option><option value="sandbox"${p.codexShell==='sandbox'?' selected':''}>On · sandboxed local commands</option></select></label>`+
+        '<p>In Strict, the shell can run local commands beyond the tool list. Each command runs in its own network-disabled sandbox with read-only files for non-workers. Commands run in PowerShell on Windows and Bash on Linux. Docker profiles always use approved commands only.</p></div>'+
         section('Docker settings')+field('Local Linux image','image',p.image)+
         pair(num('CPUs','cpus',p.cpus,0.25)+num('Memory in MiB','memory',p.memory))+
         '<p>Use an installed image with /bin/sh and cp. No automatic pull or fallback to host execution. Pin a digest to prevent tag changes.</p>'+
@@ -126,6 +169,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
   function parse(form) {
     const v=Object.fromEntries(new FormData(form)),p=structuredClone(get(v.typeId))
     const target=v.key==='context'?p.context:v.key==='budget'?p.budget:p
+    const raised=v.key==='environment' && raises(p,v.tools,v.environment)
     for(const [key,value] of Object.entries(v)) {
       if(Object.hasOwn(p.access,key))p.access[key]=value
       else if(Array.isArray(target[key])) {
@@ -135,7 +179,18 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
         } else target[key]=lines
       } else if(Object.hasOwn(target,key)) target[key]=typeof target[key]==='number'?Number(value):value
     }
-    return {version:+v.version,policy:p,typeId:v.typeId}
+    if(raised)p.budget.calls=fullCalls
+    return {version:+v.version,policy:p,typeId:v.typeId,raised}
+  }
+  // Keep the environment editor in step with the choices that depend on each other.
+  function toolsChoice(form) {
+    const p=get(form.elements.typeId.value),environment=form.elements.environment.value
+    const docker=environment==='docker',tools=form.elements.tools,full=tools.value==='full'
+    form.querySelector('.toolsChoice').hidden=tools.disabled=docker
+    form.querySelector('.codexShell').hidden=form.elements.codexShell.disabled=full && !docker
+    const note=form.querySelector('#fullCalls'),on=raises(p,tools.value,environment)
+    note.hidden=!on
+    note.textContent=raiseNote(on)
   }
   async function action(el) {
     const {do:op,key,ticket}=el.dataset
@@ -153,7 +208,8 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
     if(op==='verifyImage') {
       const out=document.querySelector('#imageResult')
       out.textContent='Checking…'
-      const result=await api('docker',parse(el.form))
+      const {raised,...input}=parse(el.form)
+      const result=await api('docker',input)
       out.textContent=result.error || 'Docker '+result.engine+' · '+result.id
       return
     }
@@ -173,7 +229,8 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       <div class="actions">${btn('permission','Allow once','','small primary',`data-ticket="${req.id}" data-allow="yes"`)}${btn('permission','Deny','','small',`data-ticket="${req.id}"`)}</div></div>`).join('')
   }
   const parts=(data,prefix)=>Object.fromEntries(Object.keys(labels).map(k=>[k,data.get(prefix+'-'+k)||'']))
-  function selectParts(role,id,prefix,overrides={},auto=false) {
+  // tool: the harness of the chosen connection, if one is chosen.
+  function selectParts(role,id,prefix,overrides={},auto=false,tool) {
     const records=types().filter(t=>t.role===role)
     const p=get(overrides.environment||id)
     const hint=auto && !overrides.environment?'Selected type’s environment':environments[p.environment]
@@ -182,16 +239,20 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       <p>${auto?'Each eligible type brings its project settings. Pin a component here to apply it to every choice.':'Use another '+names[role].toLowerCase()+' profile for any component.'}</p>
       ${(auto?records:records.filter(t=>t.id===id)).map(t=>{
         const a=get(overrides.permissions||t.id),env=get(overrides.environment||t.id),c=get(overrides.context||t.id).context,b=get(overrides.budget||t.id).budget
-        return `<details><summary>${esc(t.name)} · ${environments[env.environment]} · ${b.calls} tools · ${Math.min(b.minutes,read().p.config.minutes)} min</summary>
+        const mode=applied(env,tool,b.calls),fullRun=mode==='full'
+        return `<details><summary>${esc(t.name)} · ${environments[env.environment]} · ${appliedNames[mode]} · ${b.calls} tools · ${Math.min(b.minutes,read().p.config.minutes)} min</summary>
           <p>${entries(rights,(k,v)=>v+' '+choices[a.access[k]].toLowerCase()+' · ')}HATT controls Git</p>
-          <p>Codex shell · ${env.environment!=='docker' && env.codexShell==='sandbox'?'Sandboxed local commands beyond the allowlist':'Off'}</p>
+          ${fullRun?`<p>${fullPermissions}</p>`:''}
+          <p>Tools · ${toolsMode(env,tool,b.calls)}</p>
+          ${fullRun?`<p>${fullRisk}</p>`:''}${fullBlocked(env,tool,b.calls)?warn(fullStatus().reason):''}
+          ${fullRun?'':`<p>Codex shell · ${env.environment!=='docker' && env.codexShell==='sandbox'?'Sandboxed local commands beyond the allowlist':'Off'}</p>`}
           <p>${n(c.window)} context · ${b.tokens?n(b.tokens)+' tokens':'No token cap'} · ${b.usd?'$'+b.usd:'No USD cap'}</p>
           <p>Large tool replies · ${resultModes[c.resultMode]}</p>
           <p>Session continuity · ${continuityModes[c.continuity]}</p>
           ${c.continuity==='off'?'':`<p>${sessionNotes} ${journalScope}</p>`}
           ${c.continuity==='request'?`<p>${handoffNotes}</p>`:''}
           ${a.access.analyze==='deny'?'':c.resultMode==='focused'?'<p>'+dataScripts+'</p>':'<p>Run data scripts requires Focused replies.</p>'}
-          <pre>${esc(JSON.stringify({...a,environment:env.environment,codexShell:env.codexShell,image:env.image,cpus:env.cpus,memory:env.memory,context:c,budget:b},null,2))}</pre></details>`
+          <pre>${esc(JSON.stringify({...a,environment:env.environment,tools:env.tools,codexShell:env.codexShell,image:env.image,cpus:env.cpus,memory:env.memory,context:c,budget:b},null,2))}</pre></details>`
       }).join('')}</details>`
   }
   function logs(r) {
@@ -199,9 +260,11 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
     const c=r.context,b=r.policy.budget,results=r.resultStats,journal=r.journalStats
     const ranked=['indexed','focused'].includes(r.policy.context?.resultMode)
     return `${r.waiting?'<p>Waiting for a free agent slot.</p>':''}
-      <h3>${environments[r.policy.environment]} · ${r.execution==='harness'?'Native session':(r.turns||0)+' '+(r.demo?'scripted':'model')+' '+(r.turns===1?'reply':'replies')} · ${r.operations||0} of ${b.calls} tools</h3>
+      <h3>${environments[r.policy.environment]} · ${r.execution==='harness'?(r.shell==='native'?'Full tools':toolless(r)?'No tools':'Strict')+' · Native session':(r.turns||0)+' '+(r.demo?'scripted':'model')+' '+(r.turns===1?'reply':'replies')} · ${r.operations||0} of ${b.calls} tools</h3>
       ${sandboxes[r.isolation]?'<p>'+sandboxes[r.isolation]+' · Isolated process</p>':''}
-      ${r.execution==='harness'?'<p>'+ (r.shell?'Sandboxed Codex shell':r.tool==='claude'?'Claude Code file tools':'Scoped file tools')+' · Context estimate at launch</p>':''}
+      ${r.execution==='harness'?'<p>'+(r.shell==='native'?esc(harnessName(r.tool)||r.tool)+' shell, search and edit tools in the session sandbox · Commands not approved one by one':
+        toolless(r)?'No tools in this session':r.shell?'Sandboxed Codex shell':r.tool==='claude'?'Claude Code file tools':'Scoped file tools')+' · Context estimate at launch</p>':
+        requestedFull(r)?'<p>Full tools requested · '+(r.status==='running'?'The session has not started yet':'The session did not start')+'</p>':''}
       ${r.policy.environment==='docker'?`<p>${esc(r.policy.image)} · ${r.policy.cpus} CPUs · ${n(r.policy.memory)} MiB</p>`:''}
       ${c?`<p>Estimated input ${n(c.input)} + ${n(r.policy.context.reserve)} reserved for output · ${c.percent}% of ${n(r.policy.context.window)}${c.compacted?' · Optional context shortened':''}${c.warning?' · Near context limit':''}</p>
         <details><summary>Context sources</summary><p>Required task and instructions · ${n(c.core)}</p>${c.sources.map(s=>item(esc(s.label)+(s.clipped?' (excerpt)':''),n(s.tokens))).join('')}${c.omitted.length?'<p>Omitted · '+esc(c.omitted.join(', '))+'</p>':''}</details>`:''}
@@ -215,6 +278,13 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       <details><summary>Frozen run settings</summary><pre>${esc(JSON.stringify(r.policy,null,2))}</pre></details>`
   }
   return {render,action,approvals,selectParts,parts,logs,
-    async save(form){await api('policy',parse(form));notice('Controls saved for future runs')},
-    change(el){if(el.name==='controlType')go('roles/controls/'+el.value)}}
+    async save(form) {
+      const {raised,...input}=parse(form)
+      await api('policy',input)
+      notice(raised?'Controls saved · Tool calls raised to '+fullCalls+' for Full tools':'Controls saved for future runs')
+    },
+    change(el) {
+      if(el.name==='controlType')go('roles/controls/'+el.value)
+      if(el.form?.id==='policy' && ['environment','tools'].includes(el.name) && el.form.elements.tools)toolsChoice(el.form)
+    }}
 }

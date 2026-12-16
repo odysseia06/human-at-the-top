@@ -71,6 +71,8 @@ const linux={
   // The launcher allows a whole address, not one port, so a host service that listens
   // on all interfaces (0.0.0.0) is reachable at that address too.
   endpointHost:()=>'127.'+(1+randomInt(254))+'.'+randomInt(256)+'.'+(1+randomInt(254)),
+  // What a provider session can reach, in the owner's words.
+  network:'Built-in connections reach their provider’s domains and HATT’s tool endpoint. Local services that listen only on 127.0.0.1 stay out of reach, but a service listening on all interfaces is reachable.',
   // Full tools: the CLI's own shell, with this sandbox as the boundary.
   fullTools:()=>true,
   // Codex refuses to keep its Linux helpers below /tmp and would add a warning to every failed command.
@@ -126,6 +128,7 @@ const mxc={
   locate:({executable})=>executable('codex'),
   // Unverified on MXC, so Windows keeps the usual loopback address.
   endpointHost:()=>'127.0.0.1',
+  network:'Built-in connections reach their provider’s domains and every local service on 127.0.0.1, including HATT’s tool endpoint.',
   // A session here still reaches every service on 127.0.0.1, HATT's own web server included,
   // so a native shell could act as the owner. HATT_UNVERIFIED_WINDOWS_FULL=1 turns Full on
   // only so the owner can run the live tests on a Windows machine. Never for real work.

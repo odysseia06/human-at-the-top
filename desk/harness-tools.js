@@ -17,12 +17,22 @@ export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell
 // Only an adapter that opted in, on a backend verified as the boundary, runs Full.
 // A saved Full setting elsewhere fails with the reason rather than running Strict.
 const fullReady=(tool,backend,env)=>!!harnesses[tool]?.full && !!backend?.fullTools?.(env)
+const fullMissing=backend=>backend?.fullUnavailable || 'Full tools mode needs the local sandbox.'
 export function fullSession(tool,policy,backend=localSandbox,env=process.env) {
   if(!harnesses[tool] || !fullTools(policy))return false
   requireThat(harnesses[tool].full,harnesses[tool].name+' does not support Full tools mode. Choose Strict tools mode.')
-  requireThat(fullReady(tool,backend,env),backend?.fullUnavailable || 'Full tools mode needs the local sandbox.')
+  requireThat(fullReady(tool,backend,env),fullMissing(backend))
   return true
 }
+// For the owner's controls: whether this computer's sandbox runs Full, and the
+// same reason a session would fail with when it does not.
+export function fullToolsStatus(backend=localSandbox,env=process.env) {
+  const available=!!backend?.fullTools?.(env)
+  return {available,reason:available?null:fullMissing(backend)}
+}
+// What the controls show about sessions on this computer, from the adapters and the backend.
+export const toolsView=(backend=localSandbox,env=process.env)=>({...fullToolsStatus(backend,env),network:backend?.network??null,
+  harnesses:Object.values(harnesses).map(({id,name,full})=>({id,name,full:!!full}))})
 // The shell a native session gets: the harness's own, HATT's command tool or none.
 export const sessionShell=(tool,policy,backend=localSandbox,env=process.env)=>!harnesses[tool]?false:
   fullTools(policy)?fullReady(tool,backend,env) && 'native':!!harnesses[tool].shell && hasShell(policy)

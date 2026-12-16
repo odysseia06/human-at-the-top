@@ -171,6 +171,7 @@ dialog footer{bottom:0;border-top:1px solid var(--line);justify-content:flex-end
 dialog h2{font-size:1.18rem}
 .fields{padding:20px 24px;gap:17px;font-weight:400;grid-template-columns:minmax(0,1fr)}
 .fields p{margin:0}
+.fields>.toolsChoice,.fields>.codexShell{display:grid;gap:inherit}
 .choice{justify-content:flex-start;text-align:left;gap:13px;padding:14px}
 .choice span{flex:1;min-width:0}
 .choice small{display:block;font-weight:400}

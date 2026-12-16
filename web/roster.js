@@ -1,7 +1,7 @@
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {turkishNames} from './names.js'
-import {controls} from './controls.js'
+import {controls,sessionKind} from './controls.js'
 import {modelPicker} from './models.js'
 
 const phases={task:'Standalone',plan:'Planning',route:'Selection',work:'Implementation',review:'Review',reconcile:'Reconciliation',read:'Explanation'}
@@ -60,7 +60,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
       ${select('Connection',role+'Connection',connections(),r.connectionId)}</div>
       ${canPick?`<div class="auto" ${automatic?'':'hidden'}><p>One selection per slice. Any matching type can use one of these connections. The choice holds for repairs.</p>
       ${lib().connections.map(c=>`<label class="accept"><input type="checkbox" name="${role}Pool" value="${c.id}" ${(automatic?r.pool.includes(c.id):c.id===r.connectionId)?'checked':''}>${esc(c.name)} · ${esc(profile(c))}</label>`).join('')}</div>`:''}
-      <div class="controlsPicker">${control.selectParts(role,r.typeId,role,r.overrides,automatic)}</div></div>`
+      <div class="controlsPicker">${control.selectParts(role,r.typeId,role,r.overrides,automatic,automatic?undefined:byId('connections',r.connectionId)?.tool)}</div></div>`
     }).join('')
   }
   function routes(form) {
@@ -157,7 +157,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
       const ratings=count(group,'rating')
       const avgTokens=count(group,'tokens')?number(Math.round(sum(group,'tokens')/count(group,'tokens'))):'—'
       return `<article><div class="spread wrap"><b>${esc(roleLabel(r))} ${r.typeVersion?'· v'+r.typeVersion:''}</b> <small>${group.length} call${group.length===1?'':'s'}</small></div>
-        <p>${esc(r.connection)} ${r.connectionVersion?'v'+r.connectionVersion:''} · ${r.demo?'Scripted':esc(r.actualModel||r.model)} · ${esc(r.effort||'Unknown effort')}${r.execution==='harness'?r.shell?' · Sandboxed shell':' · Native session':''}</p>
+        <p>${esc(r.connection)} ${r.connectionVersion?'v'+r.connectionVersion:''} · ${r.demo?'Scripted':esc(r.actualModel||r.model)} · ${esc(r.effort||'Unknown effort')}${r.execution==='harness'?' · '+sessionKind(r):''}</p>
         <dl class="stats">${metric('Completed',finished.length?complete.length+'/'+finished.length:'—')}
         ${metric('Median time',time(median(group.map(x=>x.seconds))))}
         ${metric('Avg tokens',avgTokens)}
@@ -206,7 +206,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
   function dispatchInfo(typeId,connectionId,overrides={}) {
     const type=byId('types',typeId), c=byId('connections',connectionId), config=project().config
     return `<p>${esc(type.instructions)}</p>
-    ${control.selectParts(type.role,type.id,'spawn',overrides)}
+    ${control.selectParts(type.role,type.id,'spawn',overrides,false,c.tool)}
     ${type.role==='worker'?`<p>This queues a single slice for implementation and review. The worker gets a separate clone. A merge requires your decision.</p>
     <p>Orchestrator · ${esc(summary(config.planner))}<br>Reviewer · ${esc(summary(config.reviewer))}<br>Check · <code>${esc(JSON.stringify(config.check))}</code><br>Automatic fixes · ${config.repairs}</p>`:
     '<p>One read-only task. Its reply will appear in the run log.</p>'}
@@ -282,7 +282,8 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
       const data=new FormData(el.form)
       const picker=assignment.querySelector('.controlsPicker')
       const open=picker.querySelector('details').open
-      picker.innerHTML=control.selectParts(role,data.get(role+'Type'),role,control.parts(data,role),data.has(role+'Auto'))
+      const auto=data.has(role+'Auto')
+      picker.innerHTML=control.selectParts(role,data.get(role+'Type'),role,control.parts(data,role),auto,auto?undefined:byId('connections',data.get(role+'Connection'))?.tool)
       picker.querySelector('details').open=open
     }
     if(el.name.startsWith('filter-')) {

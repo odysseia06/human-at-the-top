@@ -21,6 +21,9 @@ import {attach,dependencyLinks,detach} from '../toolchains.js'
 import {requiresMxc} from './mxc.js'
 
 const linuxOnly={skip:!linux?'Linux sandbox only':requiresMxc.skip}
+// Full is verified on Linux. On Windows this runs only to verify it (docs/development.md).
+const fullBoundary={skip:!linux && !(windows && process.env.HATT_UNVERIFIED_WINDOWS_FULL==='1')?
+  'Linux, or Windows with HATT_UNVERIFIED_WINDOWS_FULL=1':requiresMxc.skip}
 
 function folder(t,prefix='hatt-full-') {
   const dir=realpathSync.native(mkdtempSync(path.join(tmpdir(),prefix)))
@@ -373,7 +376,7 @@ test('a host read never returns a file reached through a folder the agent swappe
   }
 })
 
-test('a Full session writes only its workspace and scratch, reaches only HATT’s endpoint and keeps toolchains',linuxOnly,async t=>{
+test('a Full session writes only its workspace and scratch, reaches only HATT’s endpoint and keeps toolchains',fullBoundary,async t=>{
   const project=repo(t,{'.gitignore':'node_modules\n','package.json':'{"name":"probe","private":true}\n','a.txt':'a\n'})
   put(project,{'node_modules/dep/index.js':'module.exports=42\n'})
   const outside=folder(t)
@@ -382,8 +385,10 @@ test('a Full session writes only its workspace and scratch, reaches only HATT’
   other.listen(0,'127.0.0.1')
   await once(other,'listening')
   t.after(()=>other.close())
+  // The first folder of the owner's PATH that the sandbox keeps: the toolchain shim must come before it.
+  const system=linux?'/usr/bin':path.join(process.env.SystemRoot,'System32')
   // Node stands in for the CLI: the session sandbox, not the program, is under test.
-  const source=`const fs=require('node:fs'),http=require('node:http')
+  const source=`const fs=require('node:fs'),http=require('node:http'),path=require('node:path')
     const send=(options,body='')=>new Promise(resolve=>{
       const req=http.request({agent:false,timeout:4000,...options},res=>{let text='';res.on('data',c=>text+=c).on('end',()=>resolve(res.statusCode+' '+text))})
       req.on('error',error=>resolve(error.code));req.on('timeout',()=>{req.destroy();resolve('timeout')});req.end(body)
@@ -400,11 +405,11 @@ test('a Full session writes only its workspace and scratch, reaches only HATT’
         direct:await send({host:'127.0.0.1',port:${other.address().port},path:'/'}),
         download:(await via('http://example.com/')).slice(0,3),
         workspace:attempt(()=>fs.writeFileSync('made.txt','x')),
-        scratch:attempt(()=>fs.writeFileSync(require('node:os').tmpdir()+'/build.o','x')),
+        scratch:attempt(()=>fs.writeFileSync(path.join(require('node:os').tmpdir(),'build.o'),'x')),
         outside:attempt(()=>fs.writeFileSync(${JSON.stringify(path.join(outside,'escape.txt'))},'x')),
         read:attempt(()=>fs.readFileSync(${JSON.stringify(path.join(outside,'secret.txt'))})),
         node:require('node:child_process').execFileSync('node',['-p','require("dep")'],{encoding:'utf8'}).trim(),
-        shim:(list=>list.findIndex(dir=>dir.endsWith('/node-bin'))<list.indexOf('/usr/bin'))(process.env.PATH.split(':'))
+        shim:(list=>{const at=list.findIndex(dir=>path.basename(dir)==='node-bin');return at>=0 && at<list.findIndex(dir=>dir.toLowerCase()===${JSON.stringify(system.toLowerCase())})})(process.env.PATH.split(path.delimiter))
       }))
     })()`
   // Never expose a real sign-in to this fixture.
@@ -421,7 +426,8 @@ test('a Full session writes only its workspace and scratch, reaches only HATT’
       [ping],async()=>'pong',name=>count.push(name))
     let output
     try {
-      assert.notEqual(new URL(bridge.url).hostname,'127.0.0.1')
+      // Services on 127.0.0.1 must stay hidden, so the endpoint cannot listen there.
+      assert.notEqual(new URL(bridge.url).hostname,'127.0.0.1','The tool endpoint listens on 127.0.0.1.')
       output=await isolated(gateway,process.execPath,['-e',source,bridge.url],{signal,seconds:50},
         {kind:'claude',write,endpoint:bridge.url,toolchain:{files:[...staged.keys()],project,policy}})
     } finally {await bridge.close()}

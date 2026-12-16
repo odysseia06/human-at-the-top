@@ -70,9 +70,16 @@ function requestRefresh(home,execute) {
 
 // Before a Codex session: refresh a login that could expire during it, once for all the
 // sessions that start meanwhile. A failed refresh leaves the stored login as it was, and
-// the session continues only while that login is still usable.
+// the session continues only while that login is still usable. A cancelled or timed-out
+// session stops waiting at once. The refresh itself runs on for the other sessions.
 const refreshing=new Map()
-export async function freshLogin(home,seconds,execute=run) {
+const until=(pending,signal)=>!signal?pending:new Promise((resolve,reject)=>{
+  const stop=()=>reject(signal.reason)
+  signal.addEventListener('abort',stop,{once:true})
+  pending.then(resolve).finally(()=>signal.removeEventListener('abort',stop))
+})
+export async function freshLogin(home,seconds,{signal,execute=run}={}) {
+  signal?.throwIfAborted()
   requireThat(hasLogin(home),loginNeeded)
   if(!needsRefresh(readLogin(accountDir(home)).login,seconds))return false
   let pending=refreshing.get(home)
@@ -80,7 +87,7 @@ export async function freshLogin(home,seconds,execute=run) {
     pending=requestRefresh(home,execute).catch(()=>{}).finally(()=>refreshing.delete(home))
     refreshing.set(home,pending)
   }
-  await pending
+  await until(pending,signal)
   requireThat(usableLogin(readLogin(accountDir(home)).login),loginNeeded)
   return true
 }

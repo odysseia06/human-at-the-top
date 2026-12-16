@@ -11,6 +11,7 @@ Start with [the product brief](PRODUCT.md) for intent, [the user guide](docs/gui
 | Board, request views or agent settings | `web/app.js`, `web/workspace.js`, `web/roster.js` | `desk/desk.js` dispatch and the corresponding view data |
 | Queue, checks, review or merge | `desk/workflow.js`, `desk/recovery.js` | `desk/convergence.js`, `desk/test/recovery.test.js` |
 | Agent sessions, file access or budgets | `desk/runner.js`, `desk/native.js`, `desk/policy.js` | `desk/isolation.js`, `desk/backends.js`, `desk/harnesses.js`, `desk/staging.js`, `desk/sandbox.js`, `desk/meter.js` |
+| Sandbox backends, harness adapters, toolchains or tools mode | `desk/backends.js`, `desk/harnesses.js`, `desk/toolchains.js`, `desk/harness-tools.js` | `desk/isolation.js`, `web/controls.js`, `desk/test/sandbox-layer.test.js`, `desk/test/full-tools.test.js` |
 | Catch Up and shipped evidence | `desk/history.js`, `desk/shipment.js`, `src/app.rs` | `src/git_reader/`, `src/store.rs`, `tests/`, `web/shipment.js` |
 | App log or inspection | `desk/app-log.js`, `desk/inspect.js` | `desk/redact.js`, `desktop/src/main.rs`, `desk/test/app-log.test.js` |
 | Desktop lifecycle or packaging | `desktop/src/main.rs`, `desk/desktop.js`, `desktop/package.mjs` | `desk/local.js`, `desk/server.js`, `desk/test/desktop.test.js` |
@@ -21,6 +22,7 @@ Start with [the product brief](PRODUCT.md) for intent, [the user guide](docs/gui
 - Both reviewers assess the same commit independently. A changed patch invalidates the old check and verdicts. A missing check requires explicit acknowledgement. A failed required check blocks the merge. A check that timed out or could not run is not a failed check. It stops the run without a repair.
 - Keep the review retry path narrow. A missing verdict and a reviewer’s objection have different recovery paths. Preserve previous evidence on interruption and leave restarted queues paused.
 - Enforce file scope and tool permissions in the worker. Keep agent edits in the staged copy until validation succeeds. If isolation fails, report the failure. Never fall back to running the agent on the host.
+- Full tools runs only for an adapter that opts in, on a backend verified as the boundary. Elsewhere a saved Full setting fails with the backend's reason and never runs Strict instead. Keep platform choices in backends and toolchains, build their arguments with pure functions and test the Windows output on any platform. Report a platform as verified only after running it there.
 - Keep reading progress separate from approval. Preserve missing evidence and unknown usage as such. A code citation alone cannot establish a passing test.
 - Reserve desktop worker stdout for newline-delimited JSON. Preserve request IDs and allow permission responses and cancellation while another request is pending.
 

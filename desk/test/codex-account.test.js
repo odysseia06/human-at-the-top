@@ -205,22 +205,58 @@ test('an old login is refreshed on the host once for parallel session starts, an
   const home=folder(t)
   // Valid for 20 minutes: a 12-minute session could reach Codex's own refresh.
   planted(home,login('old','2099-01-01T00:00:00Z',{exp:now()+20*60}))
-  const results=await Promise.all([1,2,3].map(()=>freshLogin(home,12*60,execute)))
+  const results=await Promise.all([1,2,3].map(()=>freshLogin(home,12*60,{execute})))
   assert.deepEqual([results,posts],[[true,true,true],1])
   assert.equal(shared(home).tokens.refresh_token,'refresh-new')
   assert.ok(Date.parse(shared(home).last_refresh)<=Date.now()+60000)
   // A fresh login needs nothing.
-  assert.equal(await freshLogin(home,12*60,execute),false)
+  assert.equal(await freshLogin(home,12*60,{execute}),false)
   assert.equal(posts,1)
   // A failed refresh keeps the stored login byte for byte and continues while it lasts.
   fail=true
   const lasting=login('kept','2026-12-01T00:00:00Z',{exp:now()+15*60})
   writeFileSync(path.join(codexHome(home),'auth.json'),lasting)
-  assert.equal(await freshLogin(home,12*60,execute),true)
+  assert.equal(await freshLogin(home,12*60,{execute}),true)
   assert.equal(posts,2)
   assert.equal(sharedText(home),lasting)
   const expired=login('expired','2026-12-01T00:00:00Z',{exp:now()-60})
   writeFileSync(path.join(codexHome(home),'auth.json'),expired)
-  await assert.rejects(freshLogin(home,12*60,execute),error=>error.message===loginNeeded)
+  await assert.rejects(freshLogin(home,12*60,{execute}),error=>error.message===loginNeeded)
   assert.equal(sharedText(home),expired)
+})
+
+test('a cancelled session stops waiting for a shared login refresh, which still finishes for the others',{timeout:5000},async t=>{
+  const home=folder(t)
+  const original=login('old','2099-01-01T00:00:00Z',{exp:now()+20*60})
+  planted(home,original)
+  let starts=0,finish
+  const released=new Promise(resolve=>{finish=resolve})
+  // Stands in for host-side Codex: answers only when released, and never sees a session's signal.
+  const execute=async(dir,file,args,{signal,onLine})=>{
+    starts++
+    assert.equal(signal,undefined)
+    await released
+    const stdin={write:()=>{},end:()=>{}}
+    onLine('{"id":1,"result":{}}',stdin)
+    onLine('{"id":2,"result":{}}',stdin)
+  }
+  const cancelled=new AbortController(),timed=new AbortController()
+  const first=freshLogin(home,12*60,{execute,signal:cancelled.signal})
+  const second=freshLogin(home,12*60,{execute,signal:timed.signal})
+  const third=freshLogin(home,12*60,{execute})
+  let settled=false
+  third.finally(()=>{settled=true})
+  cancelled.abort()
+  await assert.rejects(first,{name:'AbortError'})
+  timed.abort(new DOMException('The operation timed out.','TimeoutError'))
+  await assert.rejects(second,{name:'TimeoutError'})
+  await new Promise(resolve=>setTimeout(resolve,50))
+  assert.equal(settled,false)
+  finish()
+  assert.equal(await third,true)
+  assert.equal(starts,1)
+  assert.equal(sharedText(home),original)
+  // Already cancelled: nothing starts.
+  await assert.rejects(freshLogin(home,12*60,{execute,signal:AbortSignal.abort()}),{name:'AbortError'})
+  assert.equal(starts,1)
 })

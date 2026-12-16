@@ -49,6 +49,36 @@ Start with `npm run --silent inspect`, then inspect a request by number. Set `HA
 - Stack frames name files relative to the runtime. Match them to the commit in `app.lastStart`. A `dirty` build included uncommitted changes.
 - Add new events through `AppLog` in [desk/app-log.js](../desk/app-log.js). Record identifiers, statuses and durations. Keep prompts, replies, patches and tool output in the database.
 
+## Sandbox layer
+
+Every agent CLI, offline command and check starts through `isolated()` in [desk/isolation.js](../desk/isolation.js). It builds one sandbox spec, documented at the top of [desk/backends.js](../desk/backends.js), and hands it to the backend for the current platform. There is no host fallback. Build arguments, paths and environment with pure functions that take the platform or `path.win32`/`path.posix`, so the Windows output can be tested on Linux.
+
+- **Harness.** Add an adapter to `harnesses` in [desk/harnesses.js](../desk/harnesses.js). It declares `id`, `name`, the provider `domains`, whether HATT supplies `fileTools` or a `shell`, whether it supports `full` tools and whether it `enforcesBudget`. Its functions check the login (`requireLogin`), build the CLI arguments (`invocation`), decode the final reply (`decode`), count native tool events (`observe`), prepare host state outside the sandbox (`prepare`) and state what the sandbox must read and write (`sandbox`). Set `full` only when `observe()` recognizes every shell and edit event the CLI emits. **Run controls** take harness names and Full support from the adapters. These places still name harnesses: each backend's `kinds`, `available` in [desk/desk.js](../desk/desk.js), model discovery in `desk/models.js`, subscription usage in `desk/subscriptions.js` and `desk/decisions.js`, the provider login in `desk/codex-account.js`, and the name maps and connection editor in `web/roster.js`, `web/models.js`, `web/overview.js`, `web/decisions.js` and `web/workspace.js`.
+- **Backend.** Add an object to `backends` in [desk/backends.js](../desk/backends.js) and return it from `backendFor()`. It needs `id`, `name`, `kinds` (the program kinds it runs) and `unsupported` (the message for any other kind). It also needs `locate` (the launcher), `endpointHost` (the address HATT's tool endpoint listens on), `network` (what a provider session can reach, shown in **Run controls**) and `scratchRoot`. `program` maps a resolved command to the launched program, `launch` turns a spec into launcher arguments and environment, and `failure` recognizes the launcher's own errors. `fullTools(env)` returns true only once the backend is verified as the boundary for a native shell. Until then `fullUnavailable` gives the reason shown in **Run controls** and in a refused run. Add the display name to `sandboxes` in `web/controls.js`.
+- **Toolchain.** Add a pure profile function to [desk/toolchains.js](../desk/toolchains.js) that returns read-only roots, `PATH` entries and variables, and call it from `toolchainProfile()`. Probe the host outside the sandbox, never download and keep the home folder hidden. Commands, checks and Full sessions all receive the profile.
+
+Cover each change with platform output tests in `desk/test/sandbox-layer.test.js`, `desk/test/toolchains.test.js` or `desk/test/full-tools.test.js`, and with a live case on the platform that runs it.
+
+### Verifying Full tools on Windows
+
+Full tools is refused on Windows because MXC lets a session reach every service on `127.0.0.1`, HATT's own web server included. `backends.mxc` in [desk/backends.js](../desk/backends.js) holds the capability. Its `fullTools` returns true only when `HATT_UNVERIFIED_WINDOWS_FULL=1`, which exists for this verification and never for real work.
+
+The live case `a Full session writes only its workspace and scratch…` in `desk/test/full-tools.test.js` runs on Linux and, with that variable set, unchanged on Windows. It starts a Node program in the session sandbox with HATT's tool endpoint, a second HTTP service on `127.0.0.1` and a project with an ignored `node_modules`. It passes only when all of the following hold for both a writable and a read-only session:
+
+- The tool endpoint does not listen on `127.0.0.1`, and the program reaches it.
+- The second service is refused, both through the proxy and directly.
+- A download through the proxy is refused.
+- The program can write its scratch folder, and the workspace only when the session is writable. A write outside, and a read of a file outside, are refused.
+- The installed Node and the project's `node_modules` work, with the toolchain folder on `PATH` ahead of the system folder (`/usr/bin` on Linux, `System32` on Windows). The linked `node_modules` is gone afterwards and the original is unchanged.
+
+It does not check that the provider's domains are reachable. Today it fails on Windows: `endpointHost` returns `127.0.0.1` and the MXC network rule allows that whole address. On a Windows 11 machine with MXC, use a disposable `HATT_HOME` and repository, then follow these steps.
+
+1. Change `endpointHost` for `mxc` to a random address in `127.0.0.0/8` other than `127.0.0.1`, as Linux does. In `launch`, allow only that literal address in the network rule, with local binding off, instead of `127.0.0.1`.
+2. In a separate PowerShell session, set `$env:HATT_UNVERIFIED_WINDOWS_FULL = '1'` and run `node --test desk/test/full-tools.test.js desk/test/sandbox-layer.test.js desk/test/toolchains.test.js`. Update the Windows argument assertions in those files for the new rule. Every refusal in the live case must hold without changing it.
+3. Run Claude Code and Codex in Full against a local mock provider, with an empty `CLAUDE_CONFIG_DIR` and no real login. Check that native commands and edits are counted and that the import skips ignored output.
+
+Only then make `fullTools` return true for `mxc` and remove `fullUnavailable`. Update the availability assertions in `desk/test/full-tools.test.js` and `desk/test/tools-controls.test.js`, and the Windows paragraph in the [guide](guide.md#tools-mode).
+
 ## GitHub Actions
 
 [CI](../.github/workflows/ci.yml) runs two Windows jobs in parallel on pull requests and pushes to `main`. You can also start it from the Actions tab. Pushing another commit to a pull request cancels its previous run.

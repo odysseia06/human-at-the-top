@@ -82,7 +82,7 @@ export async function isolated(cwd,file,args,options,{kind='command',home,write=
     realpathSync.native(goRoot)===goRoot && realpathSync.native(goBinary)===goBinary && lstatSync(goBinary).isFile(),
     'Install Go under Program Files to use the offline Windows runtime.')
   // A session's copy of the Codex login is discarded, so refresh an old one on the host first.
-  if(kind==='codex')await freshLogin(home,options.seconds)
+  if(kind==='codex')await freshLogin(home,options.seconds,{signal:options.signal})
   const scratch=realpathSync.native(mkdtempSync(path.join(backend.scratchRoot(),'hatt-private-')))
   const deadline=Date.now()+1000*options.seconds
   let profile,capture,links=[]

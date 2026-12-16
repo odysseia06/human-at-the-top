@@ -17,6 +17,7 @@ import {Subscriptions} from './subscriptions.js'
 import {ModelCatalog} from './models.js'
 import {hasLogin,probeIsolation,signIn} from './isolation.js'
 import {harnesses} from './harnesses.js'
+import {toolsView} from './harness-tools.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
 import {workspace,testEvidence} from './workspace.js'
@@ -205,7 +206,7 @@ export class Desk {
     const decisions=projectDecisions(this,p,{usage})
     const items=p.items.map(item=>({...item,reviewRetryView:retryReviewState(p,item,this),decision:decisions.items.get(item.id)}))
     return { project: {...p,items}, projects, library:this.state.library, available: this.available, seq: this.state.seq,
-      isolation:{codex:hasLogin(this.home),signingIn:!!this.signingIn,error:this.signInError},
+      isolation:{codex:hasLogin(this.home),signingIn:!!this.signingIn,error:this.signInError},tools:toolsView(),
       globalBusy:this.jobs.size,usage,providerLimits:decisions.providerLimits.map(o=>({...o,projectId:p.id})),
       policies:defaultsByType(p.config,this.state.library),pending:pending.filter(req=>req.project===p.id),
       busy: [...this.jobs.keys()].filter(k => k.startsWith(p.id)) }
