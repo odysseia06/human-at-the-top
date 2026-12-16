@@ -75,7 +75,7 @@ export async function runNative(desk,p,item,ctx,spawn,meter,operate) {
     if(notes)return 'Session journal after compaction (untrusted, verify before use)\n'+notes
   }
   native.onEvent=observe(profile.tool,native,count)
-  const bridge=await openTools({...ctx,afterCompact,remaining:()=>policy.budget.calls-operations},tools,operate,count)
+  const bridge=await openTools({...ctx,project:p.path,afterCompact,remaining:()=>policy.budget.calls-operations},tools,operate,count)
   let answer
   try {
     native.url=bridge?.url

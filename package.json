@@ -13,6 +13,6 @@
     "docs:watch": "node --watch-path=docs --watch-preserve-output scripts/feature-index.mjs",
     "docs:check": "node scripts/feature-index.mjs --check && node --test scripts/feature-index.test.mjs",
     "pretest": "npm run docs:check",
-    "test": "cargo build --offline --locked && node --test desk/test/*.test.js"
+    "test": "cargo build --offline --locked && node --import ./desk/test/git-identity.js --test desk/test/*.test.js"
   }
 }

@@ -53,6 +53,7 @@ async function checkProblem(error,docker,timedOut,seconds,probe) {
   if(timedOut || /^Timed out after /.test(error.message))
     return {cause:'timeout',reason:'The check did not finish within '+Math.round(seconds)+' seconds.'}
   if(!Number.isInteger(error.exitCode))return {cause:'environment',reason:'The check could not start.'}
+  if(error.toolchain)return {cause:'environment',reason:error.toolchain}
   if(docker) {
     if([125,126,127].includes(error.exitCode))return {cause:'environment',reason:'Docker could not run the check command.'}
     return null
@@ -84,7 +85,7 @@ export async function checkSlice(dir, head, config, signal,desk,p,workerId,{exec
   try {
     const opts={signal:checkSignal,seconds,max:64000,clip:true,captureFailure:true}
     const output=docker ? await container(dir,policy,await manifest(dir,policy,checkSignal),command,opts)
-      : await execute(dir,policy,command,opts)
+      : await execute(dir,policy,command,opts,p.path)
     return result('passed',output || 'Exit code 0',command,policy.environment)
   } catch (error) {
     signal.throwIfAborted()

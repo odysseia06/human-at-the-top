@@ -130,8 +130,11 @@ export async function openTools(ctx,tools,operate,count) {
         const [shell,...flags]=windows?
           [path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),'-NoProfile','-NonInteractive','-Command']:
           ['/bin/bash','--noprofile','--norc','-c']
+        // Each call gets the project's toolchain profiles. Linked dependencies
+        // leave the workspace again before HATT lists or imports its files.
         const output=await isolated(ctx.gateway,shell,[...flags,op.command],
-          {signal,seconds:90,max:captureLimit(scoped,20000),clip:true,capture},{write:ctx.phase==='work'})
+          {signal,seconds:90,max:captureLimit(scoped,20000),clip:true,capture},
+          {write:ctx.phase==='work',toolchain:{files:[...scoped.files],project:ctx.project,policy:ctx.policy}})
         const reply=commandReply(scoped,output||'Exit code 0',name,op.focus,capture?.truncated,20000)
         return {content:[{type:'text',text:reply}]}
       }
@@ -140,7 +143,8 @@ export async function openTools(ctx,tools,operate,count) {
       return {content:[{type:'text',text:String(result)}],...(capture?.remoteFailed?{isError:true}:{})}
     } catch(error) {
       if(attempt)recordOperation(ctx.journal,attempt,true)
-      const text=failureReply(scoped,name,capture,String(error?.message??error).slice(0,3000),params?.arguments?.focus)
+      let text=failureReply(scoped,name,capture,String(error?.message??error).slice(0,3000),params?.arguments?.focus)
+      for(const note of [error?.toolchain,...(error?.notes||[])])if(note && !text.includes(note))text+='\n'+note
       return {isError:true,content:[{type:'text',text}]}
     }
   }

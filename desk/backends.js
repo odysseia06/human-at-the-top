@@ -1,3 +1,5 @@
+import {accessSync,constants} from 'node:fs'
+import {tmpdir} from 'node:os'
 import path from 'node:path'
 
 // Each backend enforces one sandbox spec on one platform. The spec states intent only:
@@ -7,6 +9,7 @@ import path from 'node:path'
 // writable      whether the workspace (the working directory) is writable
 // read, write   further paths the program may read or write
 // network       null for no network, or {hosts, endpoint} for listed hosts plus HATT's local tool endpoint
+// loopback      whether an offline program may reach servers it starts on its own loopback
 // command       resolved program and arguments
 // environment   program variables over the backend's base environment
 // Argument and environment construction stay pure so every platform can be checked anywhere.
@@ -57,13 +60,26 @@ server.listen(Number(port),'127.0.0.1',()=>{
 const linux={
   id:'linux',
   name:'Linux sandbox',
+  // Program kinds this backend can run. Witness Go and Rust use Docker on Linux.
+  kinds:['claude','codex','custom','command'],
+  unsupported:'Use Docker to run this toolchain on Linux.',
   locate:({executable,realpath})=>realpath(executable('codex')),
+  // Codex refuses to keep its Linux helpers below /tmp and would add a warning to every failed command.
+  // A check that runs HATT's own tests sees a read-only /var/tmp.
+  scratchRoot() {
+    try {
+      accessSync('/var/tmp',constants.W_OK)
+      return '/var/tmp'
+    } catch {return tmpdir()}
+  },
   // One Linux binary can serve several commands and choose by the name it was
   // started with. Resolving the link alone could run a different program.
   program(named,binary) {
     const name=path.posix.basename(named)
+    // A Rust toolchain profile puts the real tools first on PATH. Without one,
+    // the rustup proxy would look for toolchains the sandbox hides.
     if(path.posix.basename(binary)==='rustup' && name!=='rustup')
-      throw Error(name+' comes from rustup, which keeps its toolchains outside the Linux sandbox. Choose a Docker image with Rust instead.')
+      throw Error(name+' comes from rustup. HATT runs Rust tools only for a project with Cargo.toml in the file scope and an installed rustup toolchain.')
     if(/^\/(?:usr|bin|sbin)\//.test(named))return [named]
     return path.posix.basename(binary)===name?[binary]:
       ['/bin/bash','--noprofile','--norc','-c','exec -a "$0" "$@"',named,binary]
@@ -72,6 +88,10 @@ const linux={
     // The launcher starts itself again inside the sandbox.
     const support=spec.launcher?[spec.launcher]:[]
     let command=spec.command
+    // Each sandbox has its own loopback, which the host cannot see (checked by a test).
+    // The launcher points every proxy variable at a proxy that refuses local
+    // addresses, so a check could not reach a server it started itself.
+    if(!spec.network && spec.loopback)command=['/usr/bin/env',...['NO_PROXY','no_proxy'].map(key=>key+'=localhost,127.0.0.1,::1'),...command]
     if(spec.network?.endpoint) {
       support.push(host.node)
       command=[host.node,'-e',toolRelay,'--',new URL(spec.network.endpoint).port,...command]
@@ -91,7 +111,9 @@ const linux={
 const mxc={
   id:'mxc',
   name:'Windows MXC',
+  kinds:['claude','codex','custom','command','go','rust'],
   locate:({executable})=>executable('codex'),
+  scratchRoot:()=>tmpdir(),
   program:(named,binary)=>[binary],
   // MXC reaches the tool endpoint through the allowed loopback address.
   launch:(spec,host)=>({file:spec.launcher,args:codexArgs(spec,['-c','permissions.hatt.network.enabled=false']),

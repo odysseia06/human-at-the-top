@@ -95,7 +95,7 @@ test('a linked command keeps the name it was started with and rustup shims are r
   const name=await isolated(dir,path.join(tools,'renamed'),['-c','echo "${BASH_ARGV0:-$0}"'],{seconds:10})
   assert.equal(name.trim(),path.join(tools,'renamed'))
   await assert.rejects(isolated(dir,path.join(tools,'cargo'),['--version'],{seconds:10}),
-    error=>/rustup.*Docker/.test(error.message) && error.exitCode===undefined)
+    error=>/rustup.*Cargo\.toml in the file scope/.test(error.message) && error.exitCode===undefined)
   assert.equal((await isolated(dir,path.join(tools,'rustup'),['-c','echo direct'],{seconds:10})).trim(),'direct')
 })
 

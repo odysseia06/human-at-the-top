@@ -1456,7 +1456,8 @@ test('vault suggestions read only active project summaries, with local Git check
   assert.equal(entries.length,1)
   assert.equal(entries[0].repo,repo)
   assert.equal(entries[0].summary,'What changed')
-  assert.ok(!JSON.stringify(entries).includes('private'))
+  // Temporary folders can contain the word, as HATT's sandbox scratch does.
+  assert.ok(!JSON.stringify(entries).includes('Body stays private'))
 })
 function finding(kind,claim='The date is local',rule='') {
   return {kind,claim,path:'daybook.mjs:1',evidence:'Reproduce with a late entry',remedy:'Use UTC',rule}
@@ -1784,9 +1785,15 @@ test('only a completed command with its own exit code counts as a failed check',
   const w=await workspace(t,async()=>{throw Error('unexpected call')})
   const spawn=w.desk.log.insert(w.p.id,{role:'worker',phase:'work',status:'completed',name:''})
   const config={check:['fixture-check'],minutes:1,worker:{policy:defaultsFor('worker')}}
+  let project
   const check=(error,probe=async()=>{},signal=new AbortController().signal)=>
-    checkSlice(w.p.path,'fixture',config,signal,w.desk,w.p,spawn.id,{execute:async()=>{throw Object.assign(Error(error.message),error)},probe})
+    checkSlice(w.p.path,'fixture',config,signal,w.desk,w.p,spawn.id,{execute:async(...args)=>{
+      project=args[4]
+      throw Object.assign(Error(error.message),error)
+    },probe})
   const failed=await check({message:'1 test failed',exitCode:1})
+  // Installed dependencies come from the owner's checkout, not the run clone.
+  assert.equal(project,w.p.path)
   assert.deepEqual([failed.status,failed.cause],['failed',undefined])
   assert.ok(failed.seconds>=0)
   const late=await check({message:'Timed out after 60s.',exitCode:null,stdout:'still running test 4'})
@@ -1796,6 +1803,10 @@ test('only a completed command with its own exit code counts as a failed check',
   assert.deepEqual([launcher.status,launcher.cause],['error','environment'])
   const probed=await check({message:'exited 1',exitCode:1},async()=>{throw Error('Sandbox probe failed.')})
   assert.deepEqual([probed.status,probed.cause],['error','environment'])
+  // Crates missing from the local cache say nothing about the patch.
+  const crates=await check({message:'error: no matching package named `either` found',exitCode:101,toolchain:'Run cargo fetch first.'})
+  assert.deepEqual([crates.status,crates.cause],['error','environment'])
+  assert.match(crates.output,/^Run cargo fetch first\.\nerror: no matching package/)
   const cancelled=new AbortController()
   cancelled.abort()
   await assert.rejects(check({message:'Cancelled by operator.',exitCode:null},undefined,cancelled.signal))

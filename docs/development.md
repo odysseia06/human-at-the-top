@@ -56,7 +56,7 @@ Start with `npm run --silent inspect`, then inspect a request by number. Set `HA
 - The **Reader and worker tests** job checks Rust formatting, runs Clippy with warnings treated as errors, runs the locked reader tests and calls `npm test` for documentation and worker tests.
 - The **Windows desktop package** job checks formatting and runs Clippy for the desktop crate, builds the release package and verifies that the bundled reader reports its version and the worker answers a quit request. CI does not launch the GUI or publish a build.
 
-Both jobs use Node.js 24 and the Rust toolchain in `rust-toolchain.toml`. There is no Linux job yet, so run the suite and build the package on Linux before changing code specific to it. Hosted tests set `HATT_SKIP_MXC=1` to skip cases that need the local sandbox on either platform. Leave it unset for normal local testing. Run the full suite on a compatible machine for changes to isolation, checks or review recovery. Docker and live project tests remain opt-in.
+Both jobs use Node.js 24 and the Rust toolchain in `rust-toolchain.toml`. There is no Linux job yet, so run the suite and build the package on Linux before changing code specific to it. Hosted tests set `HATT_SKIP_MXC=1` to skip cases that need the local sandbox on either platform. `npm test` supplies a throwaway Git identity when Git has none, so the suite also runs as a sandboxed project check. Leave it unset for normal local testing. Run the full suite on a compatible machine for changes to isolation, checks or review recovery. Docker and live project tests remain opt-in.
 
 ## Project test fixtures
 

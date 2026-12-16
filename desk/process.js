@@ -24,16 +24,27 @@ export function string(value, max = 8000, optional = false) {
   return value.trim()
 }
 
-export function executable(name) {
-  if (path.isAbsolute(name)) return name
+// Pure lookup, so the Windows rules can be checked anywhere. Windows starts only
+// .exe and .com files for a bare name. An extensionless or .cmd shim found there
+// (npm installs both) cannot be spawned without a shell, so name it instead.
+export function findExecutable(name, dirs, { win = windows, exists = existsSync, paths = path } = {}) {
+  if (paths.isAbsolute(name)) return name
   requireThat(/^[\w.-]+$/.test(name), 'Enter an executable on PATH or its absolute path.')
-  for (const dir of process.env.PATH.split(path.delimiter).filter(path.isAbsolute)) {
-    for (const suffix of windows ? ['.exe', '.com', ''] : ['']) {
-      const candidate = path.join(dir, name + suffix)
-      if (existsSync(candidate)) return candidate
+  const suffixes = !win ? [''] : paths.extname(name) ? [''] : ['.exe', '.com']
+  let shim
+  for (const dir of dirs.filter(dir => paths.isAbsolute(dir))) {
+    for (const suffix of suffixes) {
+      const candidate = paths.join(dir, name + suffix)
+      if (exists(candidate)) return candidate
     }
+    if (win && !shim && !paths.extname(name)) shim = ['', '.cmd', '.bat', '.ps1'].map(suffix => paths.join(dir, name + suffix)).find(exists)
   }
+  if (shim) throw new Error(`${name} on PATH is a script (${shim}), which HATT cannot start on Windows. Install a native ${name}.exe or enter the absolute path of one.`)
   throw new Error(`Cannot find ${name} on PATH. Check the installation and restart the app.`)
+}
+// A toolchain profile can put its folders ahead of the owner's PATH.
+export function executable(name, first = []) {
+  return findExecutable(name, [...first, ...process.env.PATH.split(path.delimiter)])
 }
 
 // No command line interpolation. Prompt text always goes through stdin.

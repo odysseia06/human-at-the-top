@@ -75,7 +75,7 @@ for(const [platform,{backend,env,cases}] of Object.entries(plans)) {
 
 test('the Linux backend refuses rustup shims and keeps the name a shared binary was started with',()=>{
   const program=backends.linux.program
-  assert.throws(()=>program(F+'/bin/cargo',F+'/bin/rustup'),/^Error: cargo comes from rustup.*Docker/)
+  assert.throws(()=>program(F+'/bin/cargo',F+'/bin/rustup'),/^Error: cargo comes from rustup.*Cargo\.toml in the file scope/)
   assert.deepEqual(program(F+'/bin/rustup',F+'/bin/rustup'),[F+'/bin/rustup'])
   assert.deepEqual(program('/usr/bin/cc',F+'/real'),['/usr/bin/cc'])
   assert.deepEqual(program(F+'/bin/renamed',F+'/bin/real').slice(-2),[F+'/bin/renamed',F+'/bin/real'])

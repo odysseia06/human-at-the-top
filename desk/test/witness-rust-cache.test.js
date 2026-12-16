@@ -46,3 +46,22 @@ test('offline Cargo copies only locked public archives with verified checksums a
   assert.doesNotMatch(readFileSync(join(cargoHome,index,'config.json'),'utf8'),/secret/)
   await assert.rejects(seedRustCache({...options,policy:{paths:['nested/sub'],exclude:[]}},host),/outside/)
 })
+
+test('a command profile seeds every captured workspace lockfile once',async t=>{
+  const dir=realpathSync.native(mkdtempSync(join(tmpdir(),'hatt-rust-cache-')))
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:3}))
+  const host=join(dir,'account'),cargoHome=join(dir,'scratch')
+  const put=(path,value)=>{
+    mkdirSync(dirname(path),{recursive:true})
+    writeFileSync(path,value)
+  }
+  put(join(dir,'Cargo.lock'),entry('item')+entry('other'))
+  put(join(dir,'tools/Cargo.lock'),entry('other')+entry('extra'))
+  // A lockfile without its manifest in scope is not a captured workspace.
+  put(join(dir,'loose/Cargo.lock'),entry('loose'))
+  for(const name of ['item','other','extra','loose'])put(join(host,archive(name)),'public')
+  const files=['Cargo.toml','Cargo.lock','tools/Cargo.toml','tools/Cargo.lock','loose/Cargo.lock']
+  await seedRustCache({dir,files,manifests:['Cargo.toml','tools/Cargo.toml','loose/Cargo.toml'],policy:defaultsFor('worker'),cargoHome},host)
+  assert.deepEqual(readdirSync(join(cargoHome,'registry/cache',registry)).sort(),
+    ['extra-1.0.0.crate','item-1.0.0.crate','other-1.0.0.crate'])
+})

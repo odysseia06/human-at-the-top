@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { root, windows, run, git, revision, string, requireThat } from './process.js'
 
-const binary = process.env.HATT_CLI || path.join(root, 'target', 'debug', windows ? 'hatt.exe' : 'hatt')
+// Cargo builds into CARGO_TARGET_DIR when it is set, as it is in a sandboxed check.
+const binary = process.env.HATT_CLI || path.join(path.resolve(root, process.env.CARGO_TARGET_DIR || 'target'), 'debug', windows ? 'hatt.exe' : 'hatt')
 export class History {
   constructor(home) {
     this.home = home
