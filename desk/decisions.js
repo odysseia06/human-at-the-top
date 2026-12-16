@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { requireThat } from './process.js'
 import { retryReviewState } from './recovery.js'
+import { firstLine, safeOutput } from './redact.js'
 
 const queueHolders = new Set(['ready', 'running', 'blocked', 'merging'])
 const roles = ['planner', 'worker', 'reviewer']
@@ -9,8 +10,6 @@ const providers = ['codex', 'claude']
 const sessionRoute = id => id ? 'roles/log/' + id : null
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const previewSecret = randomBytes(32)
-const sensitiveAssignment = /\b[\w-]*(?:authorization|api[ _-]?key|token|password|passwd|secret|credentials?|cookie|private[ _-]?key|access[ _-]?key)[\w-]*\s*["']?\s*[:=]/i
-const sensitiveValue = /\b(?:bearer|basic\s+[a-z0-9+/=]{8,}|sk-[a-z0-9]|gh[pousr]_|github_pat_|akia[0-9a-z])|(?:^|\s)--(?:token|password|secret|api-key)\b/i
 const reviewRetry = item => item.run?.reviewRounds?.at(-1)?.retry
 const currentSlice = item => item.slices.find(slice => !slice.shipped)
 const commit = head => typeof head === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(head) ? head : null
@@ -21,36 +20,6 @@ function queue(p) {
   const first = queued.find(item => reviewRetry(item)?.status === 'queued') || queued[0]
   const holder = p.items.find(item => queueHolders.has(item.status))
   return { first, holder, next:p.mode === 'active' && !holder ? first : undefined }
-}
-
-function redactedLines(value) {
-  return String(value || '')
-    .replace(/\x1b\][^\x07\r\n]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/[\x00-\x09\x0b-\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
-    .split(/\r?\n/)
-    .map(line => {
-      if (/-----BEGIN|-----END/.test(line) || sensitiveAssignment.test(line) || sensitiveValue.test(line)) return '[redacted]'
-      return line.replace(/(?:https?|ssh|file):\/\/[^\s"'<>]+/gi, '[address]')
-        .replace(/["'](?:[a-z]:[\\/]|\\\\|\/)[^"'\r\n]+["']/gi, '[local path]')
-        .replace(/(?<!\w)(?:[a-z]:[\\/]|\\\\)[^\r\n"'<>]+/gi, '[local path]')
-        .replace(/(?<![\w/])\/(?:[^\s"'<>/]+\/)+[^\s"'<>]*/g, '[local path]')
-        .replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, '[email]')
-        .replace(/[\w+/=-]{32,}/g, '[redacted]')
-        .trim()
-    })
-    .filter(Boolean)
-}
-
-const firstLine = (value, length = 180) => redactedLines(value)[0]?.slice(0, length) || ''
-
-function safeOutput(value) {
-  let inKey = false
-  const safe = String(value || '').split(/\r?\n/).flatMap(line => {
-    if (/-----BEGIN /.test(line)) { inKey = true; return ['[redacted]'] }
-    if (/-----END /.test(line)) { inKey = false; return [] }
-    return inKey ? [] : [line]
-  })
-  return redactedLines(safe.join('\n')).slice(-5).map(line => line.slice(0, 140)).join('\n').slice(0, 650)
 }
 
 function safeCommand(command) {
@@ -122,6 +91,14 @@ function blocked(desk, p, item, patch) {
   const stopped = firstLine(item.error)
   const repair = run?.round == null ? '' :
     ' Repair round ' + run.round + (run.limit == null ? '.' : ' of ' + run.limit + '.')
+  if (check?.status === 'error' && !result) {
+    return { code:'check-unavailable', cause:[check.id],
+      title:(check.cause === 'timeout' ? 'Required check timed out' : 'Required check could not run') + (head ? ' on ' + short(head) : ''),
+      reason:'The patch has no check result, so no repair was requested. ' + (check.cause === 'timeout' ?
+        'Raise the time limit or narrow the check, then start a fresh run.' : 'Test the sandbox and the check command, then start a fresh run.'),
+      action:action('Inspect check and consider a fresh run',requestRoute(item,'review')),
+      attempt:worker, output:check.output, diagnostic:true }
+  }
   if (check?.status === 'failed') {
     return { code:'check-failed', cause:[check.id || check.time, result?.action],
       title:'Required check failed' + (head ? ' on ' + short(head) : ''),
@@ -299,9 +276,9 @@ function diagnostic(desk,p,item,key) {
   const decision = itemDecision(desk,p,item,queue(p),[],new Map())
   const view = decision?.view
   requireThat(view?.diagnostic && view.key === key,'This issue changed. Reload the request and inspect the current diagnostic.')
-  const check = view.check?.status === 'failed' ? view.check : null
+  const check = ['failed','error'].includes(view.check?.status) ? view.check : null
   const command = check ? JSON.stringify(safeCommand(check.command)) : null
-  const title = view.code === 'check-failed' ? 'Investigate the required check for request #' + item.id :
+  const title = ['check-failed','check-unavailable'].includes(view.code) ? 'Investigate the required check for request #' + item.id :
     'Investigate the stopped attempt for request #' + item.id
   const steps = check ? [
     'Open request #' + item.id + ' and inspect the saved check for this commit.',

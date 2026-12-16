@@ -103,7 +103,7 @@ export function createEvidence({esc,btn,nav,short}) {
     }
     const check=i.run.checks.findLast(c=>c.head===data.head)
     return `<div class="testDetail"><div class="spread wrap"><h2>Tests in this patch</h2>${nav('item/'+i.id+'/diff','View changes','code','subtle')}</div>
-      <p>Local check · ${esc(check?.status||'No result')} · <code>${short(data.head)}</code></p>
+      <p>Local check · ${esc(check?.status==='error'?'could not run':check?.status||'No result')} · <code>${short(data.head)}</code></p>
       ${check?`<details><summary>Check output</summary><pre>${esc(check.output)}</pre></details>`:''}
       ${data.truncated?'<p class="warn">The diff was truncated. Some tests may be missing.</p>':''}
       ${data.daybook?'<div id="witness"></div>':`<p>Likely tests from changed files and named test blocks. A passing command alone cannot establish which assertions ran.</p>${data.files.map(file=>`<article>

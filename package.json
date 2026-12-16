@@ -8,6 +8,7 @@
     "desktop:build": "node desktop/build.mjs",
     "web": "cargo build --locked && node desk/server.js",
     "stop": "node desk/stop.js",
+    "inspect": "node desk/inspect.js",
     "docs:sync": "node scripts/feature-index.mjs",
     "docs:watch": "node --watch-path=docs --watch-preserve-output scripts/feature-index.mjs",
     "docs:check": "node scripts/feature-index.mjs --check && node --test scripts/feature-index.test.mjs",

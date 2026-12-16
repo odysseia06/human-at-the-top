@@ -2,7 +2,7 @@ import path from 'node:path'
 import {tmpdir} from 'node:os'
 import {mkdir,realpath,rm,writeFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
-import {root,requireThat,run} from './process.js'
+import {localSandbox,root,requireThat,run} from './process.js'
 import {dockerStatus} from './sandbox.js'
 import {resolvePolicy,permitted} from './policy.js'
 import {entry} from './roster.js'
@@ -17,8 +17,8 @@ const now=()=>new Date().toISOString()
 const key=p=>p.id+':witness'
 const stale='The checkout or file scope has changed. Discover tests again before running.'
 const failure=error=>String(error?.message||error).slice(-2000)
-const runtime=policy=>policy.environment==='docker'?'docker':'mxc'
-const environment=policy=>runtime(policy)==='docker'?'Offline Docker · '+policy.image:'Windows MXC · offline'
+const runtime=policy=>policy.environment==='docker'?'docker':localSandbox?.id
+const environment=policy=>runtime(policy)==='docker'?'Offline Docker · '+policy.image:(localSandbox?.name || 'No sandbox')+' · offline'
 const policyFor=(desk,p)=>{
   const {typeId,overrides}=p.config.worker
   const library=desk.state.library

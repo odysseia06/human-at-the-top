@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { branch, changes, clone, commit, git, requireThat, revision, string } from './process.js'
-import {checkCopy} from './isolation.js'
+import { branch, changes, clone, commit, git, localSandbox, requireThat, revision, string } from './process.js'
+import {checkCopy,launcherFailure,probeIsolation} from './isolation.js'
 import { object, prompts, verdict } from './agents.js'
 import { assign, routingPrompt } from './roster.js'
 import {container,manifest} from './sandbox.js'
@@ -47,11 +47,30 @@ async function verify(dir, head) {
     'The working copy changed. Discard this approval and start a fresh run.')
 }
 
-async function checkSlice(dir, head, config, signal,desk,p,workerId) {
+// A check only counts against the patch when the command ran and returned its
+// own exit code. Otherwise report why there is no result.
+async function checkProblem(error,docker,timedOut,seconds,probe) {
+  if(timedOut || /^Timed out after /.test(error.message))
+    return {cause:'timeout',reason:'The check did not finish within '+Math.round(seconds)+' seconds.'}
+  if(!Number.isInteger(error.exitCode))return {cause:'environment',reason:'The check could not start.'}
+  if(docker) {
+    if([125,126,127].includes(error.exitCode))return {cause:'environment',reason:'Docker could not run the check command.'}
+    return null
+  }
+  if(launcherFailure(error.message))return {cause:'environment',reason:'The sandbox could not run the check.'}
+  // The launcher can also fail with an ordinary exit code. A quick probe tells the two apart.
+  try {await probe()}
+  catch(problem) {return {cause:'environment',reason:'The sandbox is unavailable. '+problem.message}}
+  return null
+}
+
+export async function checkSlice(dir, head, config, signal,desk,p,workerId,{execute=checkCopy,probe=probeIsolation}={}) {
   const id=randomUUID()
-  const result=(status,output,command,environment)=>({id,head,status,command,approvedCommand:config.check,
-    environment,time:now(),output:output.slice(-5000),outputTruncated:output.length>5000 ||
-    (status==='failed' && output.length===5000) || output.endsWith('[output truncated]')})
+  let started
+  const result=(status,output,command,environment,extra={})=>({id,head,status,command,approvedCommand:config.check,
+    environment,time:now(),...(started===undefined?{}:{seconds:Math.round(performance.now()-started)/1000}),
+    output:output.slice(-5000),outputTruncated:output.length>5000 ||
+    (status==='failed' && output.length===5000) || output.endsWith('[output truncated]'),...extra})
   if (!config.check.length) return result('missing','No local check configured. Remote CI unknown.',[])
   const [, ...args] = config.check
   const policy=config.worker.policy
@@ -60,17 +79,26 @@ async function checkSlice(dir, head, config, signal,desk,p,workerId) {
   const checkSignal=AbortSignal.any([signal,AbortSignal.timeout(seconds*1000)])
   const command=docker && p.demo?['node',...args]:config.check
   await authorize(desk,p,desk.log.get(p.id,workerId),policy,'test',
-    (docker?'Docker':'Offline Windows sandbox')+' · '+JSON.stringify(command),checkSignal)
+    (docker?'Docker':'Offline '+(localSandbox?.name || 'sandbox'))+' · '+JSON.stringify(command),checkSignal)
+  started=performance.now()
   try {
-    const opts={signal:checkSignal,seconds,max:64000,clip:true}
+    const opts={signal:checkSignal,seconds,max:64000,clip:true,captureFailure:true}
     const output=docker ? await container(dir,policy,await manifest(dir,policy,checkSignal),command,opts)
-      : await checkCopy(dir,policy,command,opts)
+      : await execute(dir,policy,command,opts)
     return result('passed',output || 'Exit code 0',command,policy.environment)
   } catch (error) {
     signal.throwIfAborted()
-    return result('failed',error.message,command,policy.environment)
+    const problem=await checkProblem(error,docker,checkSignal.aborted,seconds,probe)
+    signal.throwIfAborted()
+    if(!problem)return result('failed',error.message,command,policy.environment)
+    desk.appLog.failure('check.error',{project:p.id,session:workerId,head,cause:problem.cause,environment:policy.environment,error})
+    const detail=problem.cause==='timeout'?error.stdout:error.message
+    return result('error',[problem.reason,detail?.trim()].filter(Boolean).join('\n'),command,policy.environment,{cause:problem.cause})
   }
 }
+
+const noResult=check=>(check.cause==='timeout'?'The required check timed out.':'The required check could not run.')+
+  ' The patch has no check result, so no repair was requested.\n'+check.output
 
 export async function runSlice(desk, p, item, signal) {
   let config = structuredClone(item.config)
@@ -98,14 +126,26 @@ export async function runSlice(desk, p, item, signal) {
   task.reviewRounds ??= []
   task.approvedSettings ??= item.approvedProjectSettings || reviewSettings(p)
   item.run = task
+  task.stages ??= []
+  const enter = label => {
+    const at = now(), last = task.stages.at(-1)
+    desk.appLog.info('run.stage', { project:p.id, request:item.id, run:task.id, round:task.round, stage:label,
+      ...(last && !last.ended ? { previous:last.label, seconds:(Date.parse(at) - Date.parse(last.at)) / 1000 } : {}) })
+    if (last && !last.ended) last.ended = at
+    task.stages.push({ label, at, round:task.round })
+  }
   const stage = async label => {
     signal.throwIfAborted()
+    enter(label)
     item.stage = label
     desk.save()
+    if (p.mode !== 'paused') return
+    enter('Paused')
     while (p.mode === 'paused') {
       await new Promise(resolve => setTimeout(resolve, 200))
       signal.throwIfAborted()
     }
+    enter(label)
   }
   let context = reviewContext(item, slice, config)
   const ask = (role, phase, prompt, validate, lifecycle = {}) => desk.ask(p, item, { dir, role, phase, prompt, signal,
@@ -157,8 +197,12 @@ export async function runSlice(desk, p, item, signal) {
     const check = await checkSlice(dir, head, config, signal,desk,p,task.workerId)
     task.checks.push(check)
     desk.log.change(task.workerId,{check:check.status})
+    desk.appLog.info('check.finish',{project:p.id,request:item.id,run:task.id,round:task.round,head,status:check.status,
+      cause:check.cause,environment:check.environment,seconds:check.seconds})
     await verify(dir, head)
     event(item, 'check', check.output, { head, status: check.status })
+    // Without a result there is nothing for the reviewers or a repair to act on.
+    requireThat(check.status!=='error',noResult(check))
     await stage('Independent reviews')
     const patch = await changes(dir, base, head)
     requireThat(patch && !patch.endsWith('[output truncated]'), 'Patch is empty or exceeds the 90 KB review limit. Split this slice.')
@@ -265,6 +309,7 @@ export async function runSlice(desk, p, item, signal) {
       round.experiment=experiment
       await verify(dir,head)
       event(item,'check','Dispute check · '+experiment.output,{head,status:experiment.status})
+      if(experiment.status==='error')stop(noResult(experiment).split('\n')[0])
       if(experiment.status!==check.status)stop('The same check gave conflicting results. Inspect the evidence.')
       if(experiment.status==='failed')issues.push('Reproduced check failure. '+experiment.output)
       else stop('The approved check passed twice and did not reproduce the disputed defect. Decide whether a more specific check is needed.')

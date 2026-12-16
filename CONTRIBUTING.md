@@ -14,12 +14,19 @@ You can help by reproducing a bug, correcting the [user guide](docs/guide.md), a
 
 Create a branch from the revision you want to change. If you need a fork, clone it first. The desktop source tree contains `package.json`, `desk/` and `desktop/`.
 
-The desktop development build currently requires Windows 11. Install the [build prerequisites](docs/guide.md#setup-and-updates). Documentation checks only need Node.js 24 or later and npm.
+The desktop development build requires Windows 11 or Linux. Install the [build prerequisites](docs/guide.md#setup-and-updates). Documentation checks only need Node.js 24 or later and npm.
 
-Use a separate PowerShell session from the repository root. This creates a fresh state directory under your temporary folder. The setting applies to commands launched from that session.
+Use a separate terminal session from the repository root. This creates a fresh state directory under your temporary folder. The setting applies to commands launched from that session.
 
 ```powershell
 $env:HATT_HOME = Join-Path ([System.IO.Path]::GetTempPath()) ("hatt-dev-" + [guid]::NewGuid())
+npm run web
+```
+
+On Linux, use the equivalent shell commands.
+
+```sh
+export HATT_HOME="$(mktemp -d)"
 npm run web
 ```
 

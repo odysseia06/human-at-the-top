@@ -31,7 +31,7 @@ export function invocation({tool,model,effort},writes,{url,usd=0,tools=true}={})
       ...(usd>0?['--max-budget-usd',String(usd)]:[]),...selected]
   }
   requireThat(tool==='codex','Choose a supported harness.')
-  // The whole CLI runs in MXC. A second MXC inside that process is unsupported.
+  // The whole CLI runs in the local sandbox. A second one inside that process is unsupported.
   // The separate command sandbox is available only through the scoped MCP tool.
   return ['exec','--json','--ephemeral','--skip-git-repo-check','--ignore-user-config','--ignore-rules',
     '--sandbox',writes && tools?'workspace-write':'read-only','-c','cli_auth_credentials_store="file"',
@@ -92,7 +92,7 @@ export async function invoke(call,execute=isolated) {
   try {
     const output=await execute(call.gateway,custom?profile.program:profile.tool,args,
       {input:instructions(call),signal,seconds:60*config.minutes,max:32*1024*1024,captureFailure:true,
-       onEvent:native?.onEvent},{kind:profile.tool,home:call.home,write:!!native?.writes})
+       onEvent:native?.onEvent},{kind:profile.tool,home:call.home,write:!!native?.writes,endpoint:native?.url})
     return custom && profile.format==='text'?{text:output}:decode(profile.tool,output)
   } catch(error) {
     if(error.stdout) {

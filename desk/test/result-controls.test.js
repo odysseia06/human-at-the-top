@@ -144,7 +144,7 @@ test('permission editor and run confirmation explain when data scripts are avail
   })
   await control.action({dataset:{do:'control',key:'permissions'}})
   assert.match(editor,/Run data scripts<select name="analyze">.*<option value="deny" selected>Deny/)
-  assert.match(editor,/requires Focused replies.*one scoped UTF-8 file or saved text.*fresh offline MXC or Docker workspace.*No project mount or host fallback/)
+  assert.match(editor,/requires Focused replies.*one scoped UTF-8 file or saved text.*fresh offline sandbox or Docker workspace.*No project mount or host fallback/)
   t.mock.method(globalThis,'FormData',function(entries){return entries})
   await control.save([['typeId',reader.id],['version',String(library.version)],['key','permissions'],['analyze','allow']])
   assert.equal(policies.reader.access.analyze,'allow')
@@ -155,7 +155,7 @@ test('permission editor and run confirmation explain when data scripts are avail
   const enabled=control.selectParts(reader.role,reader.id,'spawn',{context:focusing.id,permissions:focusing.id})
   assert.match(enabled,/Run data scripts ask me/)
   assert.match(enabled,/Large tool replies · Focused replies/)
-  assert.match(enabled,/fresh offline MXC or Docker workspace.*No project mount or host fallback/)
+  assert.match(enabled,/fresh offline sandbox or Docker workspace.*No project mount or host fallback/)
 })
 
 test('run log shows measured bytes for excerpted replies and their lookups',()=>{

@@ -5,6 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import {requiresMxc} from './mxc.js'
 import {baseImage,defaultsFor} from '../policy.js'
+import {localSandbox} from '../process.js'
 import {dockerStatus} from '../sandbox.js'
 import {runnerReason,runSelected} from '../witness-runner.js'
 
@@ -24,8 +25,8 @@ test('Witness only offers exact selectors for supported runner inputs',()=>{
   assert.equal(runnerReason({...selection,reason:'Duplicate names.'},'docker'),'Duplicate names.')
 })
 
-const configuredRuntime=process.env.HATT_WITNESS_TEST_RUNTIME || 'mxc'
-const canRun=configuredRuntime==='docker' || (process.platform==='win32' && !requiresMxc.skip)
+const configuredRuntime=process.env.HATT_WITNESS_TEST_RUNTIME || localSandbox?.id
+const canRun=configuredRuntime==='docker' || (!!localSandbox && !requiresMxc.skip)
 
 test('Witness Node result comes from one completed test and the selected assertion frame',
   {skip:!canRun,timeout:120000},async t=>{

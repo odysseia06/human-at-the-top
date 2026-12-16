@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {setTimeout as sleep} from 'node:timers/promises'
-import {clone,revision,requireThat,string} from './process.js'
+import {clone,localSandbox,revision,requireThat,string} from './process.js'
 import {toolBatch,instructions,invoke} from './agents.js'
 import {hasLogin,loginNeeded} from './isolation.js'
 import {sampleAgent} from './sample.js'
@@ -264,7 +264,7 @@ export async function runAgent(desk,p,item,call,spawn) {
       results=resultSession(signal,context.resultMode,task,remember)
     }
     const ctx={...call,dir,signal,policy,files,permission,setup:[],home:desk.home,results,journal,sharing:!!link}
-    if(managed)meter.publish({isolation:'mxc'})
+    if(managed)meter.publish({isolation:localSandbox?.id})
     await inspectPatch(ctx,policy)
     if(managed && config[role].tool!=='custom')
       return await runNative(desk,p,item,{...ctx,gateway},spawn,meter,operate)

@@ -4,7 +4,7 @@
 
 ## Build and test
 
-The Tauri window runs a local Node worker and the Rust reader. The worker communicates over private pipes. The Windows sandbox launcher was tested with Codex CLI 0.177.3.
+The Tauri window runs a local Node worker and the Rust reader. The worker communicates over private pipes. The sandbox launcher was tested with Codex CLI 0.177.3 on Windows and 0.178.0 on Linux.
 
 Follow the [desktop setup instructions](guide.md#setup-and-updates) for the full suite. Use a [separate workspace](../CONTRIBUTING.md#run-an-isolated-workspace) for manual checks. The first Cargo build downloads locked dependencies. Building the Rust component requires Git 2.45.1 or newer, the pinned Rust toolchain and a C compiler for the bundled SQLite.
 
@@ -28,7 +28,7 @@ npm test
 
 `npm start` fingerprints the packaged worker sources, web assets, Rust crates, build configuration and runtime. A matching stamp and complete package skip the build. A refresh builds both locked release targets, stages the package alongside the existing one and checks the inputs again before replacing it. A running copy can prevent replacement on Windows. Quit it from the tray when idle and retry. Run `node --test desk/test/desktop-build.test.js` to check refresh and recovery with disposable packages.
 
-The optional container tests require a running Docker engine and the local image named by `baseImage` in [desk/policy.js](../desk/policy.js). Set `$env:HATT_DOCKER_TEST = '1'` in a separate PowerShell session before running `npm test` there. Otherwise these tests are skipped.
+The optional container tests require a running Docker engine and the local image named by `baseImage` in [desk/policy.js](../desk/policy.js). Set `$env:HATT_DOCKER_TEST = '1'` in a separate PowerShell session before running `npm test` there. On Linux, run `HATT_DOCKER_TEST=1 npm test`. Otherwise these tests are skipped.
 
 For browser development, `npm run web` serves the same interface on IPv4 loopback at `http://127.0.0.1:4317`. Use `npm stop` to stop that server. Set `HATT_PORT` for both commands to change the port. Desktop and browser instances take an exclusive lock on the same workspace.
 
@@ -36,9 +36,18 @@ For browser development, `npm run web` serves the same interface on IPv4 loopbac
 
 Run `node scripts/context-benchmark.mjs` for a local comparison of Inline with continuity off, Focused replies alone and the current defaults. The script creates a temporary Git project and workspace. A scripted client replaces the provider CLI and requests evidence through the worker's MCP tools. Each task runs three times per profile in rotating order. Set `HATT_TEST_PACKAGE=target/HATT` to use the packaged modules.
 
-Add `--scripts` on a machine with Windows MXC to include aggregation. The fixture grants a single approval per attempt for its exact offline script and generated timings file. The other profiles retrieve the data with file reads or paged lookups.
+Add `--scripts` on a machine with a working local sandbox to include aggregation. The fixture grants a single approval per attempt for its exact offline script and generated timings file. The other profiles retrieve the data with file reads or paged lookups.
 
 The report counts exact evidence checks, calls, tool reply bytes and median local elapsed time. The token estimate uses HATT's byte heuristic on the prompt, tool declarations, requests and replies, counting each once. Use `--samples` for JSON with the individual strings if you want to apply a tokenizer. The client follows known lookup strategies. These measurements exclude provider chat framing, repeated context, caching, model reasoning time and billing. They cannot predict answer quality on a real project.
+
+## Diagnosing a run
+
+Start with `npm run --silent inspect`, then inspect a request by number. Set `HATT_HOME` or pass `--home` for a disposable workspace. [The guide](guide.md#app-log-and-inspection) describes the report and log files.
+
+- A check with status `error` has a `cause` of `timeout` or `environment` and produced no result. Only `failed` means the command returned its own nonzero exit code.
+- Log entries at level `error` are bugs or crashes. Refused requests and expected provider problems use `warn`.
+- Stack frames name files relative to the runtime. Match them to the commit in `app.lastStart`. A `dirty` build included uncommitted changes.
+- Add new events through `AppLog` in [desk/app-log.js](../desk/app-log.js). Record identifiers, statuses and durations. Keep prompts, replies, patches and tool output in the database.
 
 ## GitHub Actions
 
@@ -47,11 +56,11 @@ The report counts exact evidence checks, calls, tool reply bytes and median loca
 - The **Reader and worker tests** job checks Rust formatting, runs Clippy with warnings treated as errors, runs the locked reader tests and calls `npm test` for documentation and worker tests.
 - The **Windows desktop package** job checks formatting and runs Clippy for the desktop crate, builds the release package and verifies that the bundled reader reports its version and the worker answers a quit request. CI does not launch the GUI or publish a build.
 
-Both jobs use Node.js 24 and the Rust toolchain in `rust-toolchain.toml`. Hosted tests set `HATT_SKIP_MXC=1` to skip cases that need the Windows 11 sandbox. Leave it unset for normal local testing. Run the full suite on a compatible machine for changes to isolation, checks or review recovery. Docker and live project tests remain opt-in.
+Both jobs use Node.js 24 and the Rust toolchain in `rust-toolchain.toml`. There is no Linux job yet, so run the suite and build the package on Linux before changing code specific to it. Hosted tests set `HATT_SKIP_MXC=1` to skip cases that need the local sandbox on either platform. Leave it unset for normal local testing. Run the full suite on a compatible machine for changes to isolation, checks or review recovery. Docker and live project tests remain opt-in.
 
 ## Project test fixtures
 
-Run `node --test desk/test/witness*.test.js` on Windows with the sandbox available. Set `HATT_WITNESS_LIVE=1` to exercise an end-to-end Node experiment on a disposable checkout. Set `HATT_WITNESS_TEST_RUNTIME=docker` to run the Node adapter cases in the stock Docker image. Set `HATT_WITNESS_GO_IMAGE` to an installed Linux Go image, such as `golang:1.26`, for the Go adapter case.
+Run `node --test desk/test/witness*.test.js` with the local sandbox available. The Go and Rust runtime cases need Windows or a Docker image. Set `HATT_WITNESS_LIVE=1` to exercise an end-to-end Node experiment on a disposable checkout. Set `HATT_WITNESS_TEST_RUNTIME=docker` to run the Node adapter cases in the stock Docker image. Set `HATT_WITNESS_GO_IMAGE` to an installed Linux Go image, such as `golang:1.26`, for the Go adapter case.
 
 For the optional Vitest and Python cases, build the fixture images once with network access. Test execution uses the resulting local images offline.
 

@@ -17,7 +17,8 @@ const rustFile=value=>safeName(value) && value.endsWith('.rs')
 
 export function rustReason(test,runtime) {
   if(test?.reason)return test.reason
-  if(runtime!=='docker' && (runtime!=='mxc' || !windows))return 'Select an available offline Witness runtime.'
+  if(runtime!=='docker' && (runtime!=='mxc' || !windows))return runtime==='linux'?
+    'On Linux, choose Docker for the implementer environment to run Rust tests.':'Select an available offline Witness runtime.'
   if(test?.framework!=='rust' || !rustFile(test.path) || !validLine(test.line) ||
       !validLine(test.endLine) || test.endLine<test.line)
     return 'The test has no exact Rust source declaration.'

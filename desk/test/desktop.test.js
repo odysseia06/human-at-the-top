@@ -9,12 +9,13 @@ import {join,resolve} from 'node:path'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 
+const exe=process.platform==='win32'?'.exe':''
 const runtime=process.env.HATT_TEST_PACKAGE && resolve(process.env.HATT_TEST_PACKAGE,'runtime')
 
 test('desktop worker loads and answers quit before opening a workspace',()=>{
   const opts={cwd:runtime,encoding:'utf8',windowsHide:true,timeout:15000}
-  if(runtime)assert.match(execFileSync(join(runtime,'hatt.exe'),['--version'],opts),/^hatt /)
-  const reply=execFileSync(runtime?join(runtime,'node.exe'):process.execPath,['desk/desktop.js'],
+  if(runtime)assert.match(execFileSync(join(runtime,'hatt'+exe),['--version'],opts),/^hatt /)
+  const reply=execFileSync(runtime?join(runtime,'node'+exe):process.execPath,['desk/desktop.js'],
     {...opts,input:'{"id":42,"quit":true}\n'})
   assert.deepEqual(JSON.parse(reply),{id:42,value:true})
 })
@@ -31,8 +32,8 @@ test('desktop pipes preserve request IDs, workspace lock, evidence and safe quit
   })
   function start() {
     const env={...process.env,HATT_HOME:home}
-    if(runtime)env.HATT_CLI=join(runtime,'hatt.exe')
-    const child=spawn(runtime?join(runtime,'node.exe'):process.execPath,['desk/desktop.js'],{windowsHide:true,cwd:runtime,env})
+    if(runtime)env.HATT_CLI=join(runtime,'hatt'+exe)
+    const child=spawn(runtime?join(runtime,'node'+exe):process.execPath,['desk/desktop.js'],{windowsHide:true,cwd:runtime,env})
     const pending=new Map()
     let next=0
     const worker={process:child,closed:once(child,'close'),request(input,quit=false){

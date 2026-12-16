@@ -5,6 +5,11 @@ import { fileURLToPath } from 'node:url'
 
 export const root = fileURLToPath(new URL('../', import.meta.url))
 export const windows = process.platform === 'win32'
+export const linux = process.platform === 'linux'
+// The offline sandbox for agents and checks on this platform. Docker is a separate choice.
+export const localSandbox = windows ? { id:'mxc', name:'Windows MXC' } :
+  linux ? { id:'linux', name:'Linux sandbox' } : null
+export const localShell = windows ? 'PowerShell' : 'Bash'
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !/^(GIT_|CLAUDECODE$|CODEX_THREAD_ID$)/i.test(key)))
 const env = { ...cleanEnv, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1',

@@ -10,8 +10,8 @@ import { invocation, decode, verdict, invoke, toolBatch } from '../agents.js'
 import { usage, SpawnLog } from '../log.js'
 import { face } from '../../web/art.js'
 import { turkishNames } from '../../web/names.js'
-import { commit, git, revision } from '../process.js'
-import { uniqueFindings } from '../workflow.js'
+import { commit, git, linux, localSandbox, revision, windows } from '../process.js'
+import { checkSlice, uniqueFindings } from '../workflow.js'
 import { serverFor } from '../server.js'
 import { inspectTests } from '../workspace.js'
 import { stagesFor } from '../../web/workspace.js'
@@ -189,8 +189,13 @@ test('profiles cannot disable the outer sandbox or grant a shell access to a pro
   assert.match(args('claude'),/"api.anthropic.com"="allow"/)
   assert.doesNotMatch(args('claude'),/chatgpt|hatt-login/)
   for(const kind of ['command','custom']) {
-    assert.match(args(kind),/network.enabled=false/)
-    assert.doesNotMatch(args(kind),/network_proxy|login|domains/)
+    if(linux) {
+      assert.match(args(kind),/allow_local_binding=false .*network\.domains=\{\}/)
+      assert.doesNotMatch(args(kind),/login|="allow"/)
+    } else {
+      assert.match(args(kind),/network.enabled=false/)
+      assert.doesNotMatch(args(kind),/network_proxy|login|domains/)
+    }
   }
 })
 
@@ -215,14 +220,15 @@ test('missing HATT login blocks approval and usage without importing credentials
   assert.equal((await w.call('view')).isolation.codex,true)
 })
 
-test('Windows sandbox restricts reads, writes, environment and loopback in offline commands',requiresMxc,async t=>{
+test('local sandbox restricts reads, writes, environment and loopback in offline commands',requiresMxc,async t=>{
   const w=await workspace(t,invoke)
   assert.deepEqual(await w.call('sandboxProbe'),{checked:true})
   const home=w.desk.home,dir=path.join(home,'work')
   mkdirSync(dir)
   const login=path.join(accountEnvironment(home).CODEX_HOME,'auth.json')
   writeFileSync(login,'fixture')
-  const server=createServer((req,res)=>res.end('local'))
+  let hits=0
+  const server=createServer((req,res)=>{hits++;res.end('local-fixture')})
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   t.cleanups.push(()=>server.close())
@@ -231,12 +237,24 @@ test('Windows sandbox restricts reads, writes, environment and loopback in offli
     try{fs.readFileSync('../codex-account/auth.json');process.exit(2)}catch{}
     try{fs.writeFileSync('../outside.txt','change');process.exit(3)}catch{}
     fs.writeFileSync('worker.txt','ok')
-    fetch('http://127.0.0.1:${server.address().port}',{signal:AbortSignal.timeout(2500)})
-      .then(()=>process.exit(4),()=>console.log('offline'))`
+    const target='http://127.0.0.1:${server.address().port}/'
+    const direct=()=>fetch(target,{signal:AbortSignal.timeout(2500)}).then(async res=>{
+      if(res.status!==403 || (await res.text()).includes('local-fixture'))process.exit(4)
+    },()=>{})
+    // A proxy supplied by the sandbox must refuse every destination, including this computer.
+    const proxied=url=>new Promise(resolve=>{
+      if(!process.env.HTTP_PROXY)return resolve()
+      const proxy=new URL(process.env.HTTP_PROXY)
+      const req=require('node:http').get({host:proxy.hostname,port:proxy.port,path:url,headers:{host:new URL(url).host},agent:false,timeout:2500},
+        res=>{res.resume();if(res.statusCode!==403)process.exit(5);resolve()})
+      req.on('error',resolve)
+    })
+    direct().then(()=>proxied(target)).then(()=>proxied('http://example.com/')).then(()=>console.log('offline'))`
   process.env.HATT_TEST_SECRET='fixture'
   try {
     const result=await isolated(dir,process.execPath,['-e',source],{seconds:15},{write:true})
     assert.equal(result.trim(),'offline')
+    assert.equal(hits,0)
     assert.equal(readFileSync(path.join(dir,'worker.txt'),'utf8'),'ok')
     assert.equal(existsSync(path.join(home,'outside.txt')),false)
   }finally{delete process.env.HATT_TEST_SECRET}
@@ -276,7 +294,7 @@ test('native sessions run once per agent with isolated files, real tool streams 
       assert.ok(args.includes('shell_tool') && args.includes('read-only'))
       const endpoint=args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
       assert.ok((await rpc(endpoint,'tools/list')).tools.some(t=>t.name==='command'))
-      const read=await rpc(endpoint,'tools/call',{name:'command',arguments:{command:'Get-Content -LiteralPath daybook.mjs'}})
+      const read=await rpc(endpoint,'tools/call',{name:'command',arguments:{command:windows?'Get-Content -LiteralPath daybook.mjs':'cat daybook.mjs'}})
       assert.match(read.content[0].text,/from CLI/)
       for(const type of ['item.started','item.completed'])events.push({type,item:{id:'one',type:'mcp_tool_call',server:'hatt',tool:'command'}})
     }
@@ -293,7 +311,7 @@ test('native sessions run once per agent with isolated files, real tool streams 
   await assert.rejects(fetch(url))
   const rows=(await w.call('spawns')).reverse()
   assert.deepEqual(rows.map(s=>s.execution),['harness','harness','harness'])
-  assert.ok(rows.every(r=>r.isolation==='mxc'))
+  assert.ok(rows.every(r=>r.isolation===localSandbox.id))
   assert.deepEqual(rows.map(s=>s.shell),[false,true,false])
   assert.deepEqual(rows.map(s=>s.operations),[1,1,0])
   assert.equal(rows[0].turns,2)
@@ -774,10 +792,11 @@ for(const docker of [false,true])test('run_batch validates all inputs and stops 
   w.desk.harnessProcess=async(dir,tool,args)=>{
     const url=docker?cliUrl(args):args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
     const batch=list=>rpc(url,'tools/call',{name:'run_batch',arguments:{[docker?'tests':'commands']:list,focus:'uncommon'}})
-    const list=docker?[0,1,0]:["[Console]::Write(('ordinary'+[char]10)*3000+'uncommon'+[char]10+'last'+[char]10+'last')",'exit 7','exit 0']
+    const list=docker?[0,1,0]:[windows?"[Console]::Write(('ordinary'+[char]10)*3000+'uncommon'+[char]10+'last'+[char]10+'last')":
+      "yes ordinary | head -n 3000; printf 'uncommon\\nlast\\nlast'",'exit 7','exit 0']
     const bad=await batch([list[0],docker?9:' '])
     assert.ok(bad.isError)
-    assert.match(bad.content[0].text,/approved test|PowerShell command/)
+    assert.match(bad.content[0].text,/approved test|(?:PowerShell|Bash) command/)
     const response=batch(list)
     if(docker)for(const allow of [true,false]) {
       const ticket=await until(()=>w.desk.view(w.p.id).pending[0],400)
@@ -886,7 +905,8 @@ for(const docker of [false,true])test('searchable failed diagnostics preserve th
   w.desk.harnessProcess=async (dir,tool,args)=>{
     const url=docker?cliUrl(args):args.find(v=>v.startsWith('mcp_servers.hatt=')).split('"')[1]
     const success=docker?{name:'test',arguments:{index:1}}:
-      {name:'command',arguments:{command:"[Console]::Write(('ready'+[char]10)*600+'[output truncated]')"}}
+      {name:'command',arguments:{command:windows?"[Console]::Write(('ready'+[char]10)*600+'[output truncated]')":
+        "yes ready | head -n 600; printf '[output truncated]'"}}
     const ok=await rpc(url,'tools/call',success)
     assert.ok(!ok.isError,ok.content[0].text)
     const summary=JSON.parse(ok.content[0].text)
@@ -894,7 +914,8 @@ for(const docker of [false,true])test('searchable failed diagnostics preserve th
     assert.equal(summary.truncated,false)
     assert.equal(summary.last.at(-1),'[output truncated]')
     const operation=docker?{name:'test',arguments:{index:0}}:
-      {name:'command',arguments:{command:"1..400 | ForEach-Object { 'setup line' }; 'missing-value'; 1..2000 | ForEach-Object { 'final line' }; exit 7"}}
+      {name:'command',arguments:{command:windows?"1..400 | ForEach-Object { 'setup line' }; 'missing-value'; 1..2000 | ForEach-Object { 'final line' }; exit 7":
+        "yes 'setup line' | head -n 400; echo missing-value; yes 'final line' | head -n 2000; exit 7"}}
     const reply=await rpc(url,'tools/call',operation)
     assert.equal(reply.isError,true)
     const excerpt=JSON.parse(reply.content[0].text)
@@ -1736,6 +1757,50 @@ test('failed required check blocks readiness and repairs stop at two rounds',req
   assert.equal(w.item.run.round,2)
   assert.ok(w.item.run.checks.every(c=>c.status==='failed'))
 })
+test('a check that cannot start stops the run before reviews or repairs and is not a failed check',requiresMxc,async t=>{
+  const phases=[]
+  const w=await workspace(t,async args=>{
+    phases.push(args.phase)
+    return args.phase==='work'?worker(args):answer(ok)
+  })
+  await w.call('settings',{config:{...w.p.config,check:['hatt-missing-check-command']}})
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.deepEqual(phases,['work'])
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/required check could not run.*no repair was requested/)
+  const {run}=w.item
+  assert.equal(run.round,0)
+  assert.deepEqual(run.checks.map(c=>[c.status,c.cause]),[['error','environment']])
+  assert.deepEqual([run.reviews,run.rounds],[[],[]])
+  const {decision}=w.desk.view(w.p.id).project.items.find(i=>i.id===w.item.id)
+  assert.equal(decision.code,'check-unavailable')
+  assert.equal(decision.canResolveReview,false)
+  await assert.rejects(w.call('merge',{head:run.head,acceptMissing:true}))
+  assert.deepEqual(run.stages.map(s=>s.label),['Preparing isolated checkout','Implementing','Running checks'])
+  assert.ok(run.stages.every(s=>Date.parse(s.ended)>=Date.parse(s.at)))
+})
+
+test('only a completed command with its own exit code counts as a failed check',async t=>{
+  const w=await workspace(t,async()=>{throw Error('unexpected call')})
+  const spawn=w.desk.log.insert(w.p.id,{role:'worker',phase:'work',status:'completed',name:''})
+  const config={check:['fixture-check'],minutes:1,worker:{policy:defaultsFor('worker')}}
+  const check=(error,probe=async()=>{},signal=new AbortController().signal)=>
+    checkSlice(w.p.path,'fixture',config,signal,w.desk,w.p,spawn.id,{execute:async()=>{throw Object.assign(Error(error.message),error)},probe})
+  const failed=await check({message:'1 test failed',exitCode:1})
+  assert.deepEqual([failed.status,failed.cause],['failed',undefined])
+  assert.ok(failed.seconds>=0)
+  const late=await check({message:'Timed out after 60s.',exitCode:null,stdout:'still running test 4'})
+  assert.deepEqual([late.status,late.cause],['error','timeout'])
+  assert.match(late.output,/did not finish within 60 seconds[\s\S]*still running test 4/)
+  const launcher=await check({message:linux?'bwrap: No permissions to create new namespace':'MXC launcher: unavailable',exitCode:1})
+  assert.deepEqual([launcher.status,launcher.cause],['error','environment'])
+  const probed=await check({message:'exited 1',exitCode:1},async()=>{throw Error('Sandbox probe failed.')})
+  assert.deepEqual([probed.status,probed.cause],['error','environment'])
+  const cancelled=new AbortController()
+  cancelled.abort()
+  await assert.rejects(check({message:'Cancelled by operator.',exitCode:null},undefined,cancelled.signal))
+})
+
 test('pause, drain, cancel and restart do not launch queued or interrupted calls',async t=>{
   let calls=0
   const w=await workspace(t,async()=>{calls++;throw Error('unexpected call')})

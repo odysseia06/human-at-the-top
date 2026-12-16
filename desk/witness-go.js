@@ -18,7 +18,8 @@ exec go "$@"`
 
 export function goReason(test,runtime) {
   if(test?.reason)return test.reason
-  if(runtime!=='docker' && (runtime!=='mxc' || !windows))return 'Select an available offline Witness runtime.'
+  if(runtime!=='docker' && (runtime!=='mxc' || !windows))return runtime==='linux'?
+    'On Linux, choose Docker for the implementer environment to run Go tests.':'Select an available offline Witness runtime.'
   if(test?.framework!=='go' || !safeName(test.path) || !testFile.test(test.path) || !validLine(test.line))
     return 'The test has no exact Go source declaration.'
   if(typeof test.name!=='string' || test.name.length>512 || !goTestName.test(test.name) ||

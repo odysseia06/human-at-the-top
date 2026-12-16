@@ -1,5 +1,6 @@
 import {face} from './art.js'
 
+const sandboxes={mxc:'Windows MXC',linux:'Linux sandbox'}
 const environments={native:'Read-only snapshot',clone:'Git clone',docker:'Docker checks'}
 const labels={environment:'Environment',permissions:'Permissions',context:'Context',budget:'Budget'}
 const rights={read:'Read project files',edit:'Edit code',test:'Run tests',install:'Install dependencies',web:'Read web pages',spawn:'Select agents',mcp:'Use MCP tools',analyze:'Run data scripts'}
@@ -11,7 +12,7 @@ const continuityModes={...sessionModes,request:'Implementation handoff'}
 const sessionNotes='HATT can restore notes when it compacts a custom CLI’s history. Native agents can look up notes during their session.'
 const handoffNotes='HATT keeps short notes and file activity in local run logs for the next eligible worker on a repair or the next slice of the same request after a merge. A handoff requires the same profile and starting commit. Excluding discussion or selecting private revision notes turns it off. Raw tool replies stay out of the journal.'
 const journalScope='Independent reviews, reconciliation and routing run with the journal off.'
-const dataScripts='Runs agent-written JavaScript on one scoped UTF-8 file or saved text in a fresh offline MXC or Docker workspace containing just the script and input. No project mount or host fallback.'
+const dataScripts='Runs agent-written JavaScript on one scoped UTF-8 file or saved text in a fresh offline sandbox or Docker workspace containing just the script and input. No project mount or host fallback.'
 const limits={minutes:'Minutes per agent',calls:'Tool calls',parallel:'Concurrent agents',repairs:'Repair rounds',input:'Input tokens',output:'Output tokens',tokens:'Total tokens',usd:'Cost in USD',featureTokens:'Feature tokens',featureUsd:'Feature cost in USD'}
 const names={planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst'}
 const n=x=>x.toLocaleString('en-US')
@@ -41,7 +42,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       <div id="probe" aria-live="polite">${probe||''}</div>
       <div class="controlGrid"><section>
       ${section('Environment',edit('environment'))}
-      <div class="panel controlBox"><strong>Windows MXC · ${environments[p.environment]}</strong>
+      <div class="panel controlBox"><strong>Local sandbox · ${environments[p.environment]}</strong>
       <p>${p.environment==='docker'?esc(p.image)+' · '+p.cpus+' CPUs · '+n(p.memory)+' MiB · Offline commands':
         p.environment==='clone'?'Edits stay in a separate checkout. Project checks run in a fresh offline sandbox.':
         'Read-only sessions receive a scoped snapshot of the current checkout.'}</p>
@@ -74,9 +75,9 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
       const opts={...environments}
       if(role==='worker')delete opts.native
       return select('Workspace','environment',opts,p.environment)+
-        '<p>Windows MXC isolates every agent with a temporary copy of approved files. Built-in connections can reach provider domains and local services. Checks run offline in a separate sandbox or Docker.</p>'+
+        '<p>The local sandbox isolates every agent with a temporary copy of approved files. Built-in connections can reach provider domains and local services. Checks run offline in a separate sandbox or Docker.</p>'+
         select('Codex shell outside Docker','codexShell',{off:'Off · scoped file tools',sandbox:'On · sandboxed local commands'},p.codexShell)+
-        '<p>The shell can run local commands beyond the tool list. It uses a network-disabled sandbox with read-only files for non-workers. On Windows it requires MXC. Docker profiles always use approved commands only.</p>'+
+        '<p>The shell can run local commands beyond the tool list. It uses a network-disabled sandbox with read-only files for non-workers. Commands run in PowerShell on Windows and Bash on Linux. Docker profiles always use approved commands only.</p>'+
         section('Docker settings')+field('Local Linux image','image',p.image)+
         pair(num('CPUs','cpus',p.cpus,0.25)+num('Memory in MiB','memory',p.memory))+
         '<p>Use an installed image with /bin/sh and cp. No automatic pull or fallback to host execution. Pin a digest to prevent tag changes.</p>'+
@@ -160,7 +161,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
     out.textContent='Testing isolation with temporary fixtures…'
     try {
       const r=await api(op)
-      probe=op==='sandboxProbe'?'<p class="info"><b>Windows MXC passed</b> · Read the assigned file. Blocked an outside read and a write to the read-only copy.</p>':
+      probe=op==='sandboxProbe'?'<p class="info"><b>Sandbox test passed</b> · Read the assigned file. Blocked an outside read and a write to the read-only copy.</p>':
         `<p class="info"><b>Docker ${esc(r.engine)} passed</b> · ${esc(r.image)} · User ${esc(r.user)} · ${esc(r.network.join(', '))} · ${n(+r.memory/1048576)} MiB · ${esc(r.cpus.split(' ')[0]/r.cpus.split(' ')[1])} CPUs. No project files mounted.</p>`
     } catch(e){probe=warn(e.message)}
     out.innerHTML=probe
@@ -199,7 +200,7 @@ export function controls({read,esc,btn,section,field,area,select,modal,api,notic
     const ranked=['indexed','focused'].includes(r.policy.context?.resultMode)
     return `${r.waiting?'<p>Waiting for a free agent slot.</p>':''}
       <h3>${environments[r.policy.environment]} · ${r.execution==='harness'?'Native session':(r.turns||0)+' '+(r.demo?'scripted':'model')+' '+(r.turns===1?'reply':'replies')} · ${r.operations||0} of ${b.calls} tools</h3>
-      ${r.isolation==='mxc'?'<p>Windows MXC · Isolated process</p>':''}
+      ${sandboxes[r.isolation]?'<p>'+sandboxes[r.isolation]+' · Isolated process</p>':''}
       ${r.execution==='harness'?'<p>'+ (r.shell?'Sandboxed Codex shell':r.tool==='claude'?'Claude Code file tools':'Scoped file tools')+' · Context estimate at launch</p>':''}
       ${r.policy.environment==='docker'?`<p>${esc(r.policy.image)} · ${r.policy.cpus} CPUs · ${n(r.policy.memory)} MiB</p>`:''}
       ${c?`<p>Estimated input ${n(c.input)} + ${n(r.policy.context.reserve)} reserved for output · ${c.percent}% of ${n(r.policy.context.window)}${c.compacted?' · Optional context shortened':''}${c.warning?' · Near context limit':''}</p>

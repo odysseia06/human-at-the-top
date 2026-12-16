@@ -1,7 +1,7 @@
 import {existsSync,lstatSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
 import path from 'node:path'
 import {homedir,tmpdir} from 'node:os'
-import {executable,requireThat,run,windows} from './process.js'
+import {executable,linux,localSandbox,requireThat,run,windows} from './process.js'
 import {stageFiles} from './staging.js'
 import {manifest} from './sandbox.js'
 import {seedRustCache} from './witness-rust-cache.js'
@@ -12,6 +12,8 @@ const domains={
 }
 const system=/^(PATH|SystemRoot|WINDIR|COMSPEC|USERPROFILE|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|APPDATA|PATHEXT|TEMP|TMP|LANG|ProgramFiles|ProgramData)$/i
 const systemEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([k])=>system.test(k)))
+// Codex needs these to open the sign-in page in a Linux desktop session.
+const session=/^(HOME|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE|XDG_DATA_DIRS|DBUS_SESSION_BUS_ADDRESS|BROWSER)$/
 export const codexHome=home=>path.join(home,'codex-account')
 export function hasLogin(home) {
   const dir=codexHome(home),file=path.join(dir,'auth.json')
@@ -26,17 +28,18 @@ export function accountEnvironment(home) {
 }
 export const loginNeeded='Sign in to HATT’s separate Codex account under Agents → Connections first.'
 
-// Only the official, user-triggered login and account reader run outside MXC.
+// Only the official, user-triggered login and account reader run outside the sandbox.
 // Neither receives a project path, agent prompt or user-supplied arguments.
 export async function signIn(home) {
   const environment=accountEnvironment(home)
+  if(linux)Object.assign(environment,Object.fromEntries(Object.entries(process.env).filter(([k])=>session.test(k))))
   await run(environment.CODEX_HOME,'codex',['-c','cli_auth_credentials_store="file"','login'],
     {environment,seconds:360,max:64000})
   requireThat(hasLogin(home),loginNeeded)
 }
 
 const table=values=>'{'+Object.entries(values).map(([key,value])=>JSON.stringify(key)+'='+JSON.stringify(value)).join(',')+'}'
-export function sandboxArgs({kind,binary,scratch,account,login,script,goRoot,rustRoots=[],write}) {
+export function sandboxArgs({kind,binary,scratch,account,login,script,goRoot,rustRoots=[],support=[],command=[binary],write}) {
   const roots={':minimal':'read',':workspace_roots':write?'write':'read',[scratch]:'write'}
   if(kind==='codex') {
     roots[path.dirname(binary)]='read'
@@ -48,14 +51,60 @@ export function sandboxArgs({kind,binary,scratch,account,login,script,goRoot,rus
     if(kind==='claude' && login)roots[login]='read'
     if(kind==='custom' && script)roots[script]='read'
   }
+  for(const file of support)roots[file]??='read'
   const hosts=domains[kind]
+  // Codex's plain offline mode on Linux rejects the socket calls Node makes on
+  // its own stdio, so nested test output disappears. A private network namespace
+  // whose proxy allows no destination keeps the output and stays offline.
+  const offline=linux && !['go','rust'].includes(kind)?['--enable','network_proxy','-c','permissions.hatt.network.enabled=true',
+    '-c','permissions.hatt.network.allow_local_binding=false','-c','permissions.hatt.network.domains={}']:
+    ['-c','permissions.hatt.network.enabled=false']
   const network=hosts?['--enable','network_proxy','-c','permissions.hatt.network.enabled=true',
     '-c','permissions.hatt.network.allow_local_binding=true',
-    '-c','permissions.hatt.network.domains='+table(Object.fromEntries([...hosts,'127.0.0.1'].map(h=>[h,'allow'])))]:
-    ['-c','permissions.hatt.network.enabled=false']
+    '-c','permissions.hatt.network.domains='+table(Object.fromEntries([...hosts,'127.0.0.1'].map(h=>[h,'allow'])))]:offline
   return ['sandbox','--include-managed-config','-P','hatt','-c','windows.sandbox="mxc"',
-    '-c','permissions.hatt.filesystem='+table(roots),...network,'--',binary]
+    '-c','permissions.hatt.filesystem='+table(roots),...network,'--',...command]
 }
+
+// Linux gives each sandbox its own loopback. Listen there on HATT's tool port
+// and forward requests through the managed proxy, then run the CLI unchanged.
+const toolRelay=`
+const http=require('node:http')
+const {spawn}=require('node:child_process')
+const [port,binary,...args]=process.argv.slice(1)
+const proxy=new URL(process.env.HTTP_PROXY)
+const server=http.createServer((req,res)=>{
+  const out=http.request({host:proxy.hostname,port:proxy.port,method:req.method,headers:req.headers,agent:false,
+    path:'http://127.0.0.1:'+port+req.url},reply=>{
+    res.writeHead(reply.statusCode,reply.headers)
+    reply.pipe(res)
+  })
+  out.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()})
+  res.on('close',()=>out.destroy())
+  req.pipe(out)
+})
+server.on('error',error=>{console.error('HATT tool relay: '+error.message);process.exit(125)})
+server.listen(Number(port),'127.0.0.1',()=>{
+  const child=spawn(binary,args,{stdio:'inherit'})
+  child.on('error',error=>{console.error('HATT tool relay: '+error.message);process.exit(125)})
+  child.on('close',code=>process.exit(code??125))
+})`
+
+// One Linux binary can serve several commands and choose by the name it was
+// started with. Resolving the link alone could run a different program.
+function linuxCommand(file,binary) {
+  const named=executable(file)
+  const name=path.basename(named)
+  requireThat(path.basename(binary)!=='rustup' || name==='rustup',
+    name+' comes from rustup, which keeps its toolchains outside the Linux sandbox. Choose a Docker image with Rust instead.')
+  if(/^\/(?:usr|bin|sbin)\//.test(named))return [named]
+  return path.basename(binary)===name?[binary]:
+    ['/bin/bash','--noprofile','--norc','-c','exec -a "$0" "$@"',named,binary]
+}
+
+// Recognize output from the launcher itself, before the requested program started.
+export const launcherFailure=text=>(windows?/MXC launcher:/i:
+  /^bwrap: |panicked at linux-sandbox\/|^HATT tool relay: /m).test(text)
 
 const installedRust='Install a default Windows Rust toolchain with rustup to use offline Cargo in MXC.'
 const installedMsvc='Install Visual Studio C++ Build Tools and a Windows SDK to use the MSVC Rust toolchain in MXC.'
@@ -119,18 +168,20 @@ async function rustTools(cwd,options) {
   return tools
 }
 
-// The CLI and command sandboxes are siblings. Commands get a fresh empty home,
+// The CLI and command sandboxes are siblings on both platforms. Commands get a fresh empty home,
 // no CLI credentials, no provider proxy and no access to the MCP listener.
-export async function isolated(cwd,file,args,options,{kind='command',home,write=false,rustScript,rustInputs}={}) {
-  requireThat(windows,'This build requires Windows MXC for agent isolation. No host fallback.')
-  const launcher=executable('codex')
+export async function isolated(cwd,file,args,options,{kind='command',home,write=false,endpoint,rustScript,rustInputs}={}) {
+  requireThat(localSandbox,'Agent isolation requires Windows 11 or Linux. No host fallback.')
+  requireThat(windows || !['go','rust'].includes(kind),'Use Docker to run this toolchain on Linux.')
+  const launcher=linux?realpathSync.native(executable('codex')):executable('codex')
   const goRoot=kind==='go' && path.join(process.env.ProgramFiles||'','Go')
   const goBinary=goRoot && path.join(goRoot,'bin','go.exe')
   if(kind==='go')requireThat(file==='go' && path.isAbsolute(goRoot) && existsSync(goBinary) &&
     realpathSync.native(goRoot)===goRoot && realpathSync.native(goBinary)===goBinary && lstatSync(goBinary).isFile(),
     'Install Go under Program Files to use the offline Windows runtime.')
   const binary=goBinary || realpathSync.native(executable(file))
-  const scratch=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-private-')))
+  // Codex refuses to keep its Linux helpers below /tmp and would add a warning to every failed command.
+  const scratch=realpathSync.native(mkdtempSync(path.join(linux && existsSync('/var/tmp')?'/var/tmp':tmpdir(),'hatt-private-')))
   const deadline=Date.now()+1000*options.seconds
   try {
     const account=path.join(scratch,'launcher')
@@ -139,6 +190,17 @@ export async function isolated(cwd,file,args,options,{kind='command',home,write=
     mkdirSync(temp)
     const env={...systemEnv(),CODEX_HOME:account,TEMP:temp,TMP:temp,NO_COLOR:'1',NO_PROXY:'localhost,127.0.0.1'}
     const settings={kind,binary,scratch,goRoot,write}
+    if(linux) {
+      // The launcher starts itself again inside the sandbox.
+      settings.support=[launcher]
+      Object.assign(env,{HOME:temp,TMPDIR:temp})
+      if(!domains[kind])settings.command=linuxCommand(file,binary)
+      else if(endpoint) {
+        const relay=realpathSync.native(process.execPath)
+        settings.support.push(relay)
+        settings.command=[relay,'-e',toolRelay,'--',new URL(endpoint).port,binary]
+      }
+    }
     if(kind==='codex') {
       requireThat(hasLogin(home),loginNeeded)
       settings.account=env.CODEX_HOME=accountEnvironment(home).CODEX_HOME

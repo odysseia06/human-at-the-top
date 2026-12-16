@@ -2,13 +2,16 @@
 import { createInterface } from 'node:readline'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { folders, openDesk, requireIdle } from './local.js'
+import { AppLog, recordCrashes } from './app-log.js'
+import { folders, home, openDesk, requireIdle } from './local.js'
 import { requireThat } from './process.js'
 import { decisionNotices } from './decisions.js'
 
 const send = packet => process.stdout.write(JSON.stringify(packet) + '\n')
 const stream = createInterface({input:process.stdin, crlfDelay:Infinity})
 let workspace, opening, closing=false, active=0, monitor
+const log = new AppLog(home)
+recordCrashes(log)
 
 function watch(desk) {
   const seen = new Set()
@@ -28,7 +31,7 @@ function watch(desk) {
 }
 
 async function getDesk() {
-  opening ??= openDesk().then(value => {
+  opening ??= openDesk(home, { log, mode:'desktop' }).then(value => {
     workspace=value
     monitor=watch(value.desk)
     return value.desk
@@ -73,6 +76,7 @@ stream.on('line', line => void respond(line))
 stream.on('close', () => {
   clearInterval(monitor)
   if (!closing && workspace) {
+    log.warn('worker.disconnected', { jobs:workspace.desk.jobs.size })
     for (const job of workspace.desk.jobs.values()) job.abort()
   }
 })

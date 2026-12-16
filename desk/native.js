@@ -2,7 +2,7 @@ import {invoke,instructions} from './agents.js'
 import {assemble} from './context.js'
 import {harnessTools,hasShell,openTools} from './harness-tools.js'
 import {importEdits,stageFiles} from './staging.js'
-import {requireThat} from './process.js'
+import {localShell,requireThat} from './process.js'
 import {claudeWindows} from './subscriptions.js'
 import {journalGuide} from './continuity.js'
 
@@ -11,7 +11,7 @@ function guidance({native,phase,policy,config,journal,sharing},tools) {
   if(!native.tools)notes.push('Use the supplied context only. No tools are available.')
   else {
     notes.push('At most '+policy.budget.calls+' tools. Batch related work and finish before the limit. Correct tool errors within this session.')
-    if(native.shell)notes.push('Use the HATT command tool for PowerShell in a separate offline Windows sandbox. Use it for repository exploration and approved work only. No network, install, Git or external processes outside this workspace.')
+    if(native.shell)notes.push('Use the HATT command tool for '+localShell+' in a separate offline sandbox. Use it for repository exploration and approved work only. No network, install, Git or external processes outside this workspace.')
     if(policy.paths.length || policy.exclude.length)notes.push('Stay inside these file boundaries: '+JSON.stringify({included:policy.paths,excluded:policy.exclude}))
     if(tools.length)notes.push('Available HATT tools through MCP: '+tools.map(t=>t.name).join(', ')+'. Use only these tools for configured external operations. Use relative paths for file tools.')
     if(tools.some(t=>t.name==='inspect_result'))notes.push('For an excerpt, use inspect_result with its id and a literal find or line. Each lookup costs one call. Saved output is a snapshot. A failed tool stays failed and truncated output may omit matches.')

@@ -2,8 +2,8 @@ import {createServer} from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {stagedFiles} from './staging.js'
-import {requireThat} from './process.js'
-import {isolated} from './isolation.js'
+import {localShell,requireThat,windows} from './process.js'
+import {isolated,launcherFailure} from './isolation.js'
 import {recordOperation} from './continuity.js'
 import {batchOperations,batchTool,canAnalyze,captureLimit,checkCommand,checkDataSource,checkFocus,
   commandReply,dataTool,focusField,shellInput} from './focused-tools.js'
@@ -16,7 +16,7 @@ export const hasShell=policy=>policy.environment!=='docker' && policy.codexShell
 function failureReply(ctx,name,capture,fallback,focus) {
   if(!capture?.exitCode || ctx.signal.aborted)return fallback
   const {exitCode,stdout,stderr,truncated}=capture
-  if(ctx.policy.environment==='docker' ? [125,126,127].includes(exitCode) : /MXC launcher:/i.test(stderr+stdout))return fallback
+  if(ctx.policy.environment==='docker' ? [125,126,127].includes(exitCode) : launcherFailure(stderr+stdout))return fallback
   const text='Exit code '+exitCode+'\n'+stderr+(stderr && stdout && !stderr.endsWith('\n')?'\n':'')+stdout
   const reply=ctx.results.present(text,{remaining:ctx.remaining(),failed:true,truncated,source:name,focus})
   return reply===text?fallback:reply
@@ -34,7 +34,7 @@ export function harnessTools({config,role,phase,policy,results,journal}) {
     tools.push({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}})
   }
   const codex=config[role].tool==='codex'
-  if(codex && hasShell(policy))add('command','Run a PowerShell command in a separate offline Windows sandbox scoped to the project snapshot. Each command starts fresh.',{command:shellInput})
+  if(codex && hasShell(policy))add('command','Run a '+localShell+' command in a separate offline sandbox scoped to the project snapshot. Each command starts fresh.',{command:shellInput})
   if(codex || results?.focused) {
     add('list','List scoped files by relative prefix.',{prefix:text},[])
     add('read','Read a file, starting at line 1 by default.',{path:text,line:{type:'integer',minimum:1}},['path'])
@@ -126,8 +126,10 @@ export async function openTools(ctx,tools,operate,count) {
       if(name==='command') {
         requireThat(hasShell(ctx.policy),'Command access disabled.')
         checkCommand(op.command)
-        const shell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
-        const output=await isolated(ctx.gateway,shell,['-NoProfile','-NonInteractive','-Command',op.command],
+        const [shell,...flags]=windows?
+          [path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),'-NoProfile','-NonInteractive','-Command']:
+          ['/bin/bash','--noprofile','--norc','-c']
+        const output=await isolated(ctx.gateway,shell,[...flags,op.command],
           {signal,seconds:90,max:captureLimit(scoped,20000),clip:true,capture},{write:ctx.phase==='work'})
         const reply=commandReply(scoped,output||'Exit code 0',name,op.focus,capture?.truncated,20000)
         return {content:[{type:'text',text:reply}]}

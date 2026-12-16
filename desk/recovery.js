@@ -4,7 +4,7 @@ import path from 'node:path'
 import { invoke, prompts } from './agents.js'
 import { discussionContext, inspectPatch } from './context.js'
 import { checkReviewBudget } from './meter.js'
-import { branch, changes, checkout, executable, git, requireThat, revision, windows } from './process.js'
+import { branch, changes, checkout, executable, git, localSandbox, requireThat, revision } from './process.js'
 import { dockerStatus } from './sandbox.js'
 
 const roles = ['planner', 'worker', 'reviewer']
@@ -153,8 +153,8 @@ function candidate(p, item, desk, dispatch) {
     'The original check and session states cannot be verified. Inspect the saved run.')
     desk.checkRun(p,config)
     const mode = execution(desk,p,config)
-    requireThat(mode[0] !== 'managed' || (windows && mode[1] && mode[2]),
-      'The approved Windows isolation or reviewer executable is unavailable.')
+    requireThat(mode[0] !== 'managed' || (localSandbox && mode[1] && mode[2]),
+      'The approved isolation or reviewer executable is unavailable.')
     checkReviewBudget(desk,p,item,config,reviewer.context?.input)
   }
   return { task, round, slice, config, check, token: dispatch ? round.retry.token : unspentRetry(round) || failed.id }

@@ -1,4 +1,4 @@
-const checkLabels = { passed: 'Check passed', failed: 'Check failed', missing: 'No local check configured' }
+const checkLabels = { passed: 'Check passed', failed: 'Check failed', missing: 'No local check configured', error: 'Check could not run' }
 const roleLabels = { planner: 'Orchestrator', reviewer: 'Reviewer', worker: 'Implementer' }
 const verdictLabels = { approve: 'approved', changes: 'requested changes' }
 const attemptLabels = { failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled' }

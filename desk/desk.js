@@ -16,6 +16,7 @@ import {runAgent} from './runner.js'
 import {Subscriptions} from './subscriptions.js'
 import {ModelCatalog} from './models.js'
 import {hasLogin,loginNeeded,probeIsolation,signIn} from './isolation.js'
+import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
 import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
@@ -105,9 +106,10 @@ function readNote(p, name) {
 }
 
 export class Desk {
-  constructor(home, agent = invoke) {
+  constructor(home, agent = invoke, appLog = new AppLog(home)) {
     mkdirSync(path.join(home, 'runs'), { recursive: true })
     this.home = realpathSync(home)
+    this.appLog = appLog
     this.history = new History(home)
     this.agent = agent
     this.jobs = new Map()
@@ -254,6 +256,8 @@ export class Desk {
     if(call.phase==='work')delete item.preferredWorker
     call.onStart?.(spawn.id)
     this.save()
+    const session={project:p.id,request:spawn.itemId,session:spawn.id,role:spawn.role,phase:spawn.phase}
+    this.appLog.info('session.start',{...session,tool:spawn.tool,model:spawn.model,effort:spawn.effort,round:spawn.round})
     let answer, failure, validated
     try {
       answer=await runAgent(this,p,item,call,spawn)
@@ -278,6 +282,8 @@ export class Desk {
         call.onFinish?.({id:spawn.id,status,value:validated,error:failure?.message})
         this.save()
         this.db.exec('COMMIT')
+        this.appLog.write(failure && status==='failed'?'warn':'info','session.finish',{...session,status,seconds:result.seconds,
+          tokens:result.tokens,operations:result.operations,turns:result.turns,...(failure?{error:failure}:{})})
       } catch(error) {
         this.db.exec('ROLLBACK')
         throw error
@@ -316,7 +322,13 @@ export class Desk {
     const controller = new AbortController()
     this.jobs.set(key, controller)
     this.save()
-    Promise.resolve().then(() => fn(controller.signal)).catch(error => fail(error.message, controller.signal.aborted))
+    Promise.resolve().then(() => fn(controller.signal)).catch(error => {
+      const {aborted} = controller.signal
+      const fields = {job:key.split(':').slice(0,2).join(':'),cancelled:aborted,error}
+      if(aborted)this.appLog.info('job.cancelled',fields)
+      else this.appLog.failure('job.failed',fields)
+      fail(error.message, aborted)
+    })
       .finally(() => {
         this.jobs.delete(key)
         this.save()
@@ -330,10 +342,19 @@ export class Desk {
     this.job(p.id + ':' + item.id, signal => runSlice(this, p, item, signal), (message, aborted) => {
       item.status = aborted ? 'cancelled' : 'blocked'
       item.stage = ''
+      this.appLog.info('run.stop',{project:p.id,request:item.id,run:item.run?.id,round:item.run?.round,status:item.status,
+        action:item.run?.rounds?.at(-1)?.action,check:item.run?.checks?.at(-1)?.status})
       item.error = aborted ? 'Cancelled by operator.' : message
       if(!item.events.at(-1)?.reviewRetryRefusal || item.events.at(-1).text!==item.error)
         event(item, 'system', item.error)
-    }, () => this.pump(p))
+    }, () => {
+      const last = item.run?.stages?.at(-1)
+      if(last && !last.ended) {
+        last.ended = now()
+        this.save()
+      }
+      this.pump(p)
+    })
   }
   discuss(p, item, comment, config, selectedText='') {
     const before = item.status
@@ -380,7 +401,23 @@ export class Desk {
       reading.pending = false
     }, error => Object.assign(reading,{ pending:false,error }))
   }
+  // One place sees every failed request before it is reduced to a message for the interface.
   async handle(input) {
+    const started = performance.now()
+    const action = /^[A-Za-z]{1,40}$/.test(input?.action) ? input.action : 'unknown'
+    const context = {action,...(this.state.projects.some(p=>p.id===input?.project)?{project:input.project}:{}),
+      ...(Number.isSafeInteger(input?.id)?{request:input.id}:{})}
+    try {
+      const value = await this.dispatchAction(input)
+      const ms = Math.round(performance.now()-started)
+      if(ms>=2000)this.appLog.info('request.slow',{...context,ms})
+      return value
+    } catch(error) {
+      this.appLog.failure('request.failed',{...context,ms:Math.round(performance.now()-started),error})
+      throw error
+    }
+  }
+  async dispatchAction(input) {
     const { action } = input
     if (action === 'view') return this.view(input.project)
     if (action === 'workspace') return workspace(this)
@@ -624,6 +661,7 @@ export class Desk {
         item.error = ''
         seedPlaytests(item,{queue:!!input.tryout})
         if(item.run.workerId) this.log.change(item.run.workerId,{outcome:'merged',outcomeAt:now()})
+        this.appLog.info('request.merged',{project:p.id,request:item.id,run:item.run.id,head:item.run.head})
       } else throw new Error('The item changed. Refresh before taking this action.')
     } finally {
       this.locks.delete(key)

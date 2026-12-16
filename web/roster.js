@@ -76,13 +76,13 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
   function consent(keys) {
     const c=project().config
     return versions()+assignments(keys)+warning()+`<p>${c.minutes} minutes per call. ${keys.includes('worker')?
-      `Up to ${c.repairs} automatic fixes per slice. Check command <code>${esc(JSON.stringify(c.check))}</code> runs offline in Docker or Windows MXC. Each merge needs your approval.`:''}</p>`
+      `Up to ${c.repairs} automatic fixes per slice. Check command <code>${esc(JSON.stringify(c.check))}</code> runs offline in Docker or the local sandbox. Each merge needs your approval.`:''}</p>`
   }
   function library(key) {
     const isType=key==='types', records=lib()[key]
     const catalog=isType?'':section('Harnesses and models',btn('refreshModels','Refresh models','','small'))+picker.render()+sandboxStatus()
     return catalog+section(isType?'Reusable instructions':'Saved connections',btn('record',isType?'New type':'Add connection','add','small',`data-key="${key}"`))+
-      `<p>${isType?'Types define how an agent works. The base role determines which actions it can take.':'All agents run in Windows MXC. Custom programs run offline.'} Edits apply to future assignments across projects.</p>
+      `<p>${isType?'Types define how an agent works. The base role determines which actions it can take.':'All agents run in the local sandbox. Custom programs run offline.'} Edits apply to future assignments across projects.</p>
       <div class="panel library">${records.map(r=>`<div class="librow"><div><b>${esc(r.name)}</b> <small>v${r.version}</small>
       ${isType?'':`<div data-connection="${esc(r.id)}">${picker.hint(r)}</div>`}
       <div class="meta">${isType?slots[r.role]:esc(profile(r))}</div><p>${esc(isType?r.instructions:r.notes || r.program || (r.tool==='codex'?'Uses HATT’s separate Codex login.':'Read-only access to your Claude Code login.'))}</p></div>
@@ -105,7 +105,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
         `<div id="customCli" ${custom?'':'hidden'}>${field('Executable on PATH or absolute path','program',record.program,'ollama',false)}
         ${field('Arguments as JSON','args',JSON.stringify(record.args||['run','{model}']),'',false)}
         ${select('Output','format',{text:'Plain text',json:'JSON with text, usage and cost'},record.format)}
-        <p>Prompt arrives on stdin. Arguments support {model}, {role}, {phase}, {effort} and {mode}. Use a trusted, self-contained text program. It runs offline in Windows MXC with no provider login. HATT handles file and tool requests.</p></div>
+        <p>Prompt arrives on stdin. Arguments support {model}, {role}, {phase}, {effort} and {mode}. Use a trusted, self-contained text program. It runs offline in the local sandbox with no provider login. HATT handles file and tool requests.</p></div>
         <div class="pair">${field('USD per million input tokens','inputRate',record.inputRate||'','Optional',false)}
         ${field('USD per million output tokens','outputRate',record.outputRate||'','Optional',false)}</div>`+
         area('Routing notes','notes',record.notes,3,false,'Strengths, relative cost and when to use this connection')+
@@ -210,7 +210,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
     ${type.role==='worker'?`<p>This queues a single slice for implementation and review. The worker gets a separate clone. A merge requires your decision.</p>
     <p>Orchestrator · ${esc(summary(config.planner))}<br>Reviewer · ${esc(summary(config.reviewer))}<br>Check · <code>${esc(JSON.stringify(config.check))}</code><br>Automatic fixes · ${config.repairs}</p>`:
     '<p>One read-only task. Its reply will appear in the run log.</p>'}
-    ${c.tool==='custom'?warn('Custom executable runs offline in Windows MXC. '+c.program):''}`
+    ${c.tool==='custom'?warn('Custom executable runs offline in the local sandbox. '+c.program):''}`
   }
   function namePicker() {
     const names=turkishNames.toSorted(new Intl.Collator('tr').compare)
