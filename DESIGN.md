@@ -185,7 +185,7 @@ Use small rounded rectangles for counts and controls, larger corners around pane
 
 The sidebar uses the Route symbol and custom HATT lettering from study 09 in `web/logo.svg` at 105 × 27 px. The diagonal in the first letter repeats the connection between the two stops. The lettering is outlined and needs no installed font. The logo links back to the board.
 
-`web/mark.svg` supplies the symbol alone for the browser tab. The Windows application, window and tray share `desktop/icons/icon.ico`, rendered from the same vector on a white rounded tile for contrast on light and dark backgrounds.
+`web/mark.svg` supplies the symbol alone for the browser tab. The Windows application, window and tray share `desktop/icons/icon.ico`, rendered from the same vector on a white rounded tile for contrast on light and dark backgrounds. Linux uses `desktop/icons/icon.png`, the largest image from that file.
 
 The owner's choice of the Istanbul ferry gives the board one shared illustration. Deniz is a black cat with a white blaze, Derya is a gray heron and Ege is a gull with a chipped beak. Their actions describe the team as a whole. Use the written session record to identify who worked on a ticket.
 

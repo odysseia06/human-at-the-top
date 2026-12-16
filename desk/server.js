@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { AppLog, recordCrashes } from './app-log.js'
 import { folders, home, openDesk, requireIdle } from './local.js'
 import { root, requireThat } from './process.js'
 
@@ -82,7 +83,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = createServer()
   server.listen(port, '127.0.0.1', async () => {
     // A second process on another port must not replay or overwrite this queue.
-    const {desk,close} = await openDesk()
+    const log = new AppLog(home)
+    recordCrashes(log)
+    const {desk,close} = await openDesk(home,{log,mode:'web'})
     server.on('close',close)
     serverFor(desk, server)
     console.log(`Human-at-the-Top  http://127.0.0.1:${port}\nData  ${home}`)

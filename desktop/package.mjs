@@ -6,11 +6,14 @@ import {
 } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { sourceRevision } from '../desk/build.js'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
+const exe = process.platform === 'win32' ? '.exe' : ''
 const stampName = 'package-stamp.json'
 const runtimeManifest = 'runtime/package.json'
-const executables = ['HATT.exe', 'runtime/node.exe', 'runtime/hatt.exe']
+const buildManifest = 'runtime/build.json'
+const executables = ['HATT', 'runtime/node', 'runtime/hatt'].map(path => path + exe)
 
 function filesUnder(root, dir, { ignore = [], recursive = true } = {}) {
   const entries = readdirSync(join(root, dir), { withFileTypes: true })
@@ -48,9 +51,9 @@ function snapshot(root, nodePath) {
     reader, shell, runtime, process.version, nodePath, node.size, node.mtimeMs,
   ])).digest('hex')
   const copies = [
-    ['target/desktop/release/hatt-desktop.exe', 'HATT.exe'],
-    ['target/release/hatt.exe', 'runtime/hatt.exe'],
-    [nodePath, 'runtime/node.exe'],
+    ['target/desktop/release/hatt-desktop' + exe, 'HATT' + exe],
+    ['target/release/hatt' + exe, 'runtime/hatt' + exe],
+    [nodePath, 'runtime/node' + exe],
     ['web/names.js', 'runtime/web/names.js'],
     ...workers.map(path => [path, `runtime/${path}`]),
   ]
@@ -67,7 +70,7 @@ function readStamp(out) {
 
 function packageIsFresh(out, current, stamp) {
   if (stamp?.source !== current.source) return false
-  return [runtimeManifest, ...current.copies.map(([, path]) => path)].every(path => {
+  return [runtimeManifest, buildManifest, ...current.copies.map(([, path]) => path)].every(path => {
     const file = statSync(join(out, path), { throwIfNoEntry: false })
     return file?.isFile() && file.size === stamp.files?.[path]
   })
@@ -105,7 +108,7 @@ function stagePackage(root, nodePath, out, next, current, stamp) {
     if (entry && !entry.isDirectory()) throw new Error(`Expected a directory at ${directory}.`)
   }
   const copyPaths = current.copies.map(([, path]) => path)
-  const owned = new Set([stampName, runtimeManifest, ...copyPaths, ...Object.keys(stamp?.files ?? {})])
+  const owned = new Set([stampName, runtimeManifest, buildManifest, ...copyPaths, ...Object.keys(stamp?.files ?? {})])
   if (statSync(out, { throwIfNoEntry: false })?.isDirectory()) {
     cpSync(out, next, {
       recursive: true,
@@ -123,6 +126,9 @@ function stagePackage(root, nodePath, out, next, current, stamp) {
   }
   writeFileSync(join(next, runtimeManifest), '{"private":true,"type":"module"}\n')
   files[runtimeManifest] = statSync(join(next, runtimeManifest)).size
+  // The app log names this commit. Reusing a package keeps the commit it was built from.
+  writeFileSync(join(next, buildManifest), JSON.stringify(sourceRevision(root)) + '\n')
+  files[buildManifest] = statSync(join(next, buildManifest)).size
 
   if (snapshot(root, nodePath).source !== current.source) {
     throw new Error('HATT build inputs changed during the build. Retry to build the latest files.')
@@ -171,9 +177,13 @@ function publishPackage(root, nodePath, out, current, stamp) {
   }
 }
 
+export function requireDesktopPlatform() {
+  if (!['win32', 'linux'].includes(process.platform)) throw new Error('The desktop package supports Windows 11 and Linux.')
+}
+
 export function prepareDesktopPackage({ root = repository, nodePath = process.execPath, force = false, build = runCargo } = {}) {
   const out = join(root, 'target', 'HATT')
-  const app = join(out, 'HATT.exe')
+  const app = join(out, 'HATT' + exe)
   const current = snapshot(root, nodePath)
   const stamp = readStamp(out)
   if (!force && packageIsFresh(out, current, stamp)) return app

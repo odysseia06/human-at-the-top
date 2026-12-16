@@ -2,9 +2,14 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { backendFor } from './backends.js'
 
 export const root = fileURLToPath(new URL('../', import.meta.url))
 export const windows = process.platform === 'win32'
+export const linux = process.platform === 'linux'
+// The offline sandbox for agents and checks on this platform. Docker is a separate choice.
+export const localSandbox = backendFor(process.platform)
+export const localShell = windows ? 'PowerShell' : 'Bash'
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !/^(GIT_|CLAUDECODE$|CODEX_THREAD_ID$)/i.test(key)))
 const env = { ...cleanEnv, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1',
@@ -19,16 +24,34 @@ export function string(value, max = 8000, optional = false) {
   return value.trim()
 }
 
-export function executable(name) {
-  if (path.isAbsolute(name)) return name
-  requireThat(/^[\w.-]+$/.test(name), 'Enter an executable on PATH or its absolute path.')
-  for (const dir of process.env.PATH.split(path.delimiter).filter(path.isAbsolute)) {
-    for (const suffix of windows ? ['.exe', '.com', ''] : ['']) {
-      const candidate = path.join(dir, name + suffix)
-      if (existsSync(candidate)) return candidate
-    }
+// Pure lookup, so the Windows rules can be checked anywhere. Windows starts only
+// .exe and .com files for a bare name. An extensionless or .cmd shim found there
+// (npm installs both) cannot be spawned without a shell, so name it instead.
+// A dot alone is no extension: python3.12 still means python3.12.exe.
+const script = /\.(?:cmd|bat)$/i
+export function findExecutable(name, dirs, { win = windows, exists = existsSync, paths = path } = {}) {
+  const refuse = (file, where = '') => new Error(`${name}${where} is a script (${file}), which HATT cannot start on Windows. Install a native ${paths.basename(name).replace(script, '')}.exe or enter the absolute path of one.`)
+  if (paths.isAbsolute(name)) {
+    if (win && script.test(name)) throw refuse(name)
+    return name
   }
+  requireThat(/^[\w.-]+$/.test(name), 'Enter an executable on PATH or its absolute path.')
+  const native = !win || /\.(?:exe|com)$/i.test(name)
+  const suffixes = native ? [''] : script.test(name) ? [] : ['.exe', '.com']
+  let shim
+  for (const dir of dirs.filter(dir => paths.isAbsolute(dir))) {
+    for (const suffix of suffixes) {
+      const candidate = paths.join(dir, name + suffix)
+      if (exists(candidate)) return candidate
+    }
+    if (!native && !shim) shim = (script.test(name) ? [''] : ['', '.cmd', '.bat', '.ps1']).map(suffix => paths.join(dir, name + suffix)).find(exists)
+  }
+  if (shim) throw refuse(shim, ' on PATH')
   throw new Error(`Cannot find ${name} on PATH. Check the installation and restart the app.`)
+}
+// A toolchain profile can put its folders ahead of the owner's PATH.
+export function executable(name, first = []) {
+  return findExecutable(name, [...first, ...process.env.PATH.split(path.delimiter)])
 }
 
 // No command line interpolation. Prompt text always goes through stdin.
@@ -81,7 +104,7 @@ export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2
       else child.stdin.end(input)
     } else child.stdin.end(input)
     child.on('error', error => { stopped = error.message })
-    child.on('close', code => {
+    child.on('close', (code, killed) => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', cancel)
       const output = Buffer.concat(stdout).toString('utf8')
@@ -91,10 +114,12 @@ export function run(cwd, file, args, { signal, input = '', seconds = 45, max = 2
       if(capture && !stopped && Number.isInteger(code))
         Object.assign(capture,{exitCode:code,stdout:output,stderr:diagnostic,truncated:size>max})
       if (stopped || code !== 0) {
-        const error=new Error(stopped || (diagnostic + '\n' + output).trim().slice(-5000) || `${file} exited ${code}`)
+        const error=new Error(stopped || (diagnostic + '\n' + output).trim().slice(-5000) || `${file} exited ${code ?? killed}`)
         if(captureFailure) {
           error.stdout=output
           error.exitCode=stopped?null:code
+          // A signal from outside HATT, after the program started.
+          error.signal=stopped?null:killed
         }
         reject(error)
       } else resolve(output + (size > max ? '\n[output truncated]' : ''))

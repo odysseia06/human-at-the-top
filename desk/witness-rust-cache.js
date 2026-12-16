@@ -33,13 +33,23 @@ async function cachedBytes(file,signal) {
   } finally {await handle?.close()}
 }
 
-export async function seedRustCache({dir,files,workspaceManifest,policy,cargoHome,signal},
+// Cargo's offline errors for a crate the isolated home lacks. Read only Cargo's
+// own blocks: an error line and its indented "Caused by" chain. A test that
+// prints the same words is not a missing crate.
+const cargoError=/^error: [^\r\n]*(?:\r?\n(?:Caused by:|[ \t][^\r\n]*|))*/gm
+const missingCrate=/no matching package named [^\r\n]+ found|attempting to make an HTTP request, but --offline was specified|can't checkout from [^\r\n]+: you are in the offline mode/i
+const offlineFetch=/(?:failed to download|unable to update) [^\r\n]+[\s\S]*offline/i
+export const missingDependency=message=>[...String(message).matchAll(cargoError)].some(([block])=>missingCrate.test(block) || offlineFetch.test(block))
+
+// Witness passes the one workspace manifest it runs. A command profile passes
+// every captured workspace root, since a repository can hold several.
+export async function seedRustCache({dir,files,workspaceManifest,manifests=[workspaceManifest],policy,cargoHome,signal},
   host=process.env.CARGO_HOME || path.join(homedir(),'.cargo')) {
   // Cargo ignores stale member lockfiles when building a workspace.
-  if(!workspaceManifest || !files.includes(workspaceManifest) || !path.isAbsolute(host))return
-  const lock=posix.join(posix.dirname(workspaceManifest),'Cargo.lock')
-  if(!files.includes(lock))return
-  const source=textFile(dir,lock,policy).replaceAll('\r\n','\n')
+  const locks=manifests.filter(manifest=>manifest && files.includes(manifest))
+    .map(manifest=>posix.join(posix.dirname(manifest),'Cargo.lock')).filter(lock=>files.includes(lock))
+  if(!locks.length || !path.isAbsolute(host))return
+  const sources=locks.map(lock=>textFile(dir,lock,policy).replaceAll('\r\n','\n'))
   try {host=await realpath(host)}
   catch(error) {
     if(['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code))return
@@ -61,7 +71,7 @@ export async function seedRustCache({dir,files,workspaceManifest,policy,cargoHom
     await writeFile(target,data,{flag:'wx',signal})
   }
   let initialized=false
-  for(const [,name,version,checksum] of source.matchAll(publicCrate)) {
+  for(const source of sources)for(const [,name,version,checksum] of source.matchAll(publicCrate)) {
     if(version.length>128 || !safeName(name))continue
     if(!initialized) {
       await mkdir(path.join(destination,'index',registry),{recursive:true})

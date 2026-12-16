@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {isolated} from './isolation.js'
 import {container} from './sandbox.js'
 import {permitted,safeName} from './policy.js'
-import {windows} from './process.js'
+import {linux,localSandbox} from './process.js'
 import {javascriptInput,nodeSelected,vitestSelected} from './witness-javascript.js'
 import {pythonHarness} from './witness-python.js'
 
@@ -28,7 +28,7 @@ function exactSelector(test,ancestors) {
 export function runnerReason(test,runtime) {
   if(test?.reason)return test.reason
   if(!frameworks.has(test?.framework))return 'Exact isolated execution is unavailable for this test framework.'
-  if(runtime!=='docker' && (runtime!=='mxc' || !windows))return 'Select an available offline Witness runtime.'
+  if(runtime!=='docker' && (!localSandbox || runtime!==localSandbox.id))return 'Select an available offline Witness runtime.'
   if(!safeName(test.path) || !validLine(test.line) || !cleanName(test.name) ||
       (test.ancestors===undefined && test.suite && typeof test.suite!=='string'))
     return 'The test has no exact source declaration.'
@@ -102,7 +102,7 @@ export async function runSelected({dir,files,policy,test,assertion,signal,second
   const ancestors=ancestorsOf(test)
   const selector=exactSelector(test,ancestors)
   const pattern=exactPattern(selector)
-  const binary=python?(runtime==='docker'?'python3':'python'):(runtime==='docker'?'node':process.execPath)
+  const binary=python?(runtime==='docker' || linux?'python3':'python'):(runtime==='docker'?'node':process.execPath)
   const config={path:test.path,line:test.line,name:test.name,framework:test.framework,ancestors,selector,pattern,
     assertionLine:assertion?.line,assertionLines,changedPath,seconds,marker}
   const vitestPatterns=test.framework==='vitest'?[pattern,exactPattern([...ancestors,test.name].join(' '))]:undefined

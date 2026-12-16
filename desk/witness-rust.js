@@ -4,20 +4,19 @@ import {windows} from './process.js'
 import {textFile} from './sandbox.js'
 import {rustTargetSelector} from './witness-discovery.js'
 import {rustCommand} from './witness-rust-runtime.js'
+import {missingDependency} from './witness-rust-cache.js'
 
 const displayLimit=16_000
 const libraries=new Set(['lib','rlib','dylib','cdylib','staticlib'])
 const identifier=/^[_\p{XID_Start}][_\p{XID_Continue}]*$/u
 const cargoName=/^[A-Za-z0-9_][A-Za-z0-9_-]*$/
-const missingCrate=/no matching package named [^\r\n]+ found|attempting to make an HTTP request, but --offline was specified|can't checkout from [^\r\n]+: you are in the offline mode/i
-const offlineFetch=/(?:failed to download|unable to update) [^\r\n]+[\s\S]*offline/i
-const missingDependency=message=>missingCrate.test(message) || offlineFetch.test(message)
 const validLine=value=>Number.isSafeInteger(value) && value>0
 const rustFile=value=>safeName(value) && value.endsWith('.rs')
 
 export function rustReason(test,runtime) {
   if(test?.reason)return test.reason
-  if(runtime!=='docker' && (runtime!=='mxc' || !windows))return 'Select an available offline Witness runtime.'
+  if(runtime!=='docker' && (runtime!=='mxc' || !windows))return runtime==='linux'?
+    'On Linux, choose Docker for the implementer environment to run Rust tests.':'Select an available offline Witness runtime.'
   if(test?.framework!=='rust' || !rustFile(test.path) || !validLine(test.line) ||
       !validLine(test.endLine) || test.endLine<test.line)
     return 'The test has no exact Rust source declaration.'

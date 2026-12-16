@@ -9,18 +9,20 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { prepareDesktopPackage } from '../../desktop/package.mjs'
 
+const exe = process.platform === 'win32' ? '.exe' : ''
+
 function fixture(t) {
   t.mock.method(console, 'log', () => {})
   const root = mkdtempSync(join(tmpdir(), 'hatt-package-'))
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }))
-  const nodePath = join(root, 'node.exe')
+  const nodePath = join(root, 'node' + exe)
   const write = (path, value) => {
     const dest = join(root, path)
     mkdirSync(dirname(dest), { recursive: true })
     writeFileSync(dest, value)
   }
   const initial = [
-    'node.exe', 'package.json', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'src/main.rs',
+    'node' + exe, 'package.json', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs', 'src/main.rs',
     'desktop/Cargo.toml', 'desktop/Cargo.lock', 'desktop/src/main.rs', 'desktop/build.rs',
     'desktop/tauri.conf.json', 'desktop/package.mjs', 'desktop/icons/icon.ico',
     'web/index.html', 'web/names.js', 'desk/desktop.js', 'desk/server.js', 'desk/stop.js',
@@ -29,8 +31,8 @@ function fixture(t) {
   const builds = []
   const build = (_, current) => {
     builds.push(current)
-    write('target/desktop/release/hatt-desktop.exe', current.shell)
-    write('target/release/hatt.exe', current.reader)
+    write('target/desktop/release/hatt-desktop' + exe, current.shell)
+    write('target/release/hatt' + exe, current.reader)
   }
   const prepare = options => prepareDesktopPackage({ root, nodePath, build, ...options })
   const packaged = path => join(root, 'target/HATT', path)
@@ -40,11 +42,11 @@ function fixture(t) {
 
 test('builds once and reuses the complete package until it needs repair or is rebuilt explicitly', t => {
   const f = fixture(t)
-  f.write('target/HATT/HATT.exe', 'legacy package')
+  f.write('target/HATT/HATT' + exe, 'legacy package')
   f.write('target/HATT/runtime/notes/local.txt', 'local file')
 
-  assert.equal(f.prepare(), f.packaged('HATT.exe'))
-  assert.equal(f.read('HATT.exe'), f.builds[0].shell)
+  assert.equal(f.prepare(), f.packaged('HATT' + exe))
+  assert.equal(f.read('HATT' + exe), f.builds[0].shell)
   assert.equal(f.read('runtime/desk/desktop.js'), 'desk/desktop.js')
   assert.equal(f.read('runtime/web/names.js'), 'web/names.js')
   assert.equal(f.read('runtime/notes/local.txt'), 'local file')
@@ -110,30 +112,30 @@ test('refreshes same-timestamp edits and follows additions, removals and build i
 test('leaves the old package and stamp in place after build or staging failures', t => {
   const f = fixture(t)
   f.prepare()
-  const app = f.read('HATT.exe')
+  const app = f.read('HATT' + exe)
   const stamp = f.read('package-stamp.json')
   f.write('web/index.html', 'updated web')
   assert.throws(() => f.prepare({ build: () => { throw new Error('Cargo failed') } }), /Cargo failed/)
   assert.throws(() => f.prepare({ build: (root, current) => {
     f.build(root, current)
-    rmSync(join(root, 'target/release/hatt.exe'))
+    rmSync(join(root, 'target/release/hatt' + exe))
   } }), { code: 'ENOENT' })
   assert.throws(() => f.prepare({ build: (root, current) => {
     f.build(root, current)
     f.write('web/index.html', 'changed while building')
   } }), /inputs changed during the build/)
 
-  assert.equal(f.read('HATT.exe'), app)
+  assert.equal(f.read('HATT' + exe), app)
   assert.equal(f.read('package-stamp.json'), stamp)
   assert.equal(readdirSync(join(f.root, 'target')).some(name => name.startsWith('HATT-stage-')), false)
   f.prepare()
-  assert.notEqual(f.read('HATT.exe'), app)
+  assert.notEqual(f.read('HATT' + exe), app)
 })
 
 test('refuses to write package files through a linked runtime directory', t => {
   const f = fixture(t)
   f.write('outside/desk/desktop.js', 'local file')
-  f.write('target/HATT/HATT.exe', 'legacy package')
+  f.write('target/HATT/HATT' + exe, 'legacy package')
   try {
     symlinkSync(join(f.root, 'outside'), f.packaged('runtime'), process.platform === 'win32' ? 'junction' : 'dir')
   } catch (error) {
@@ -144,20 +146,20 @@ test('refuses to write package files through a linked runtime directory', t => {
 
   assert.throws(() => f.prepare(), /Expected a directory/)
   assert.equal(readFileSync(join(f.root, 'outside/desk/desktop.js'), 'utf8'), 'local file')
-  assert.equal(f.read('HATT.exe'), 'legacy package')
+  assert.equal(f.read('HATT' + exe), 'legacy package')
 })
 
-test('reuses a fresh running Windows package and blocks a stale replacement until quit', {
-  skip: process.platform !== 'win32',
+test('reuses a fresh running package and blocks a stale replacement until quit', {
+  skip: !['win32', 'linux'].includes(process.platform),
   timeout: 15000,
 }, async t => {
   const f = fixture(t)
   f.prepare({ build: (root, current) => {
     f.build(root, current)
-    copyFileSync(process.execPath, join(root, 'target/desktop/release/hatt-desktop.exe'))
+    copyFileSync(process.execPath, join(root, 'target/desktop/release/hatt-desktop' + exe))
   } })
   const stamp = f.read('package-stamp.json')
-  const child = spawn(f.packaged('HATT.exe'), ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true })
+  const child = spawn(f.packaged('HATT' + exe), ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true })
   const exited = once(child, 'exit')
   try {
     await once(child, 'spawn')

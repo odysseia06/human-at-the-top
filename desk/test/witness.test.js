@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {Desk} from '../desk.js'
-import {git,revision} from '../process.js'
+import {git,linux,revision} from '../process.js'
 import {defaultsFor} from '../policy.js'
 import {requireIdle} from '../local.js'
 
@@ -312,6 +312,12 @@ test('Rust experiments allow a co-located implementation while protecting test c
   assert.ok(selected>=0)
   assert.deepEqual(s.implementations.rust,[rustPath,'billing/src/unused.rs'])
   const row=s.tests[selected]
+  if(linux) {
+    // Local Rust toolchains are supported on Windows only. Docker runs them here.
+    assert.match(row.reason,/choose Docker/)
+    await assert.rejects(f.run(s,selected,rustChange),/choose Docker/)
+    return
+  }
   assert.equal(row.reason,'')
   assert.equal(row.selector,'checks::denies_unpaid')
   assert.equal(row.assertions[0].line,7)

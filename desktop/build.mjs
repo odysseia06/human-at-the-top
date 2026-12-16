@@ -1,7 +1,7 @@
-import { prepareDesktopPackage } from './package.mjs'
+import { prepareDesktopPackage, requireDesktopPlatform } from './package.mjs'
 
 try {
-  if (process.platform !== 'win32') throw new Error('This packaging target requires Windows.')
+  requireDesktopPlatform()
   prepareDesktopPackage({ force: true })
 } catch (error) {
   console.error(error.message)

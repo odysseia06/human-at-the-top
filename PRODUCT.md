@@ -4,7 +4,7 @@
 
 ## Platform
 
-HATT is a desktop application with cross-platform support planned. The current Windows 11 build uses Tauri and WebView2.
+HATT is a cross-platform desktop application built with Tauri. The current build runs on Windows 11 with WebView2 and on Linux with WebKitGTK.
 
 ## Users
 
