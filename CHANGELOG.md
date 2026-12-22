@@ -4,9 +4,15 @@
 
 ### Desktop app
 
-- Run `npm start` to refresh the Windows package automatically when source files change or packaged files are missing.
+- Build and run the desktop app on Linux. Agents, checks and scripts use Codex's Linux sandbox. Go and Rust test runs need Docker there.
+- Keep a rotating local log of starts, stage and check durations, errors and unexpected exits. Run `npm run --silent inspect` for a read-only JSON report on the app or one request.
+- Run `npm start` to refresh the desktop package automatically when source files change or packaged files are missing.
 - Manage requests across local Git projects from a shared board. The queue stays active when the window closes to the system tray.
 - Assign implementation and review to Claude Code, Codex or a custom agent. Set project-specific file permissions, tool access and usage limits.
+- Choose **Full tools** per agent type to give Claude Code and Codex their own shell, search and edit tools inside the session sandbox. HATT does not approve each command, edits still pass the import checks and every merge needs your approval. The default **Strict** mode keeps HATT's scoped tools. Full is unavailable on Windows until it is verified there.
+- Give each Claude Code and Codex session a copy of the login without its refresh token. Commands in a session can read an access token that expires, or a Codex API key, but cannot renew the login. Codex sessions no longer reach `auth.openai.com`. An expired Claude Code sign-in stops the session before launch.
+- Run the project's installed Rust and Node toolchains offline in the local sandbox for checks, the Codex shell and Full sessions.
+- Leave untracked files that the project's ignore rules exclude, such as build output, out of the import.
 - Choose searchable excerpts for long tool replies or ranked search across replies and scoped files. Each agent gets a private session, and the run log reports lookups, indexed content and bytes.
 - Profiles default to focused replies with ranked search and batching of permitted commands. Offline data scripts require approval for each request by default.
 - Keep decisions and discoveries for the current session by default. Implementers can opt into passing notes to a repair or the next slice after a merge. Independent reviews stay isolated.
@@ -16,6 +22,7 @@
 ### Review and merge
 
 - Run a project check and two independent reviews on the same commit. Approve a local fast-forward merge after inspecting the patch.
+- See when a check timed out, was stopped by a signal or could not run. The run stops before the reviews and no repair is requested, because the patch has no result.
 - Add private notes to plans and diffs, compare versions and choose which comments to include in a revision.
 - Retry an interrupted independent review once when the commit and supporting evidence still match.
 

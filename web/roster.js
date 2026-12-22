@@ -1,7 +1,7 @@
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {turkishNames} from './names.js'
-import {controls} from './controls.js'
+import {controls,sessionKind} from './controls.js'
 import {modelPicker} from './models.js'
 
 const phases={task:'Standalone',plan:'Planning',route:'Selection',work:'Implementation',review:'Review',reconcile:'Reconciliation',read:'Explanation'}
@@ -60,7 +60,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
       ${select('Connection',role+'Connection',connections(),r.connectionId)}</div>
       ${canPick?`<div class="auto" ${automatic?'':'hidden'}><p>One selection per slice. Any matching type can use one of these connections. The choice holds for repairs.</p>
       ${lib().connections.map(c=>`<label class="accept"><input type="checkbox" name="${role}Pool" value="${c.id}" ${(automatic?r.pool.includes(c.id):c.id===r.connectionId)?'checked':''}>${esc(c.name)} · ${esc(profile(c))}</label>`).join('')}</div>`:''}
-      <div class="controlsPicker">${control.selectParts(role,r.typeId,role,r.overrides,automatic)}</div></div>`
+      <div class="controlsPicker">${control.selectParts(role,r.typeId,role,r.overrides,automatic,automatic?undefined:byId('connections',r.connectionId)?.tool)}</div></div>`
     }).join('')
   }
   function routes(form) {
@@ -76,16 +76,16 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
   function consent(keys) {
     const c=project().config
     return versions()+assignments(keys)+warning()+`<p>${c.minutes} minutes per call. ${keys.includes('worker')?
-      `Up to ${c.repairs} automatic fixes per slice. Check command <code>${esc(JSON.stringify(c.check))}</code> runs offline in Docker or Windows MXC. Each merge needs your approval.`:''}</p>`
+      `Up to ${c.repairs} automatic fixes per slice. Check command <code>${esc(JSON.stringify(c.check))}</code> runs offline in Docker or the local sandbox. Each merge needs your approval.`:''}</p>`
   }
   function library(key) {
     const isType=key==='types', records=lib()[key]
     const catalog=isType?'':section('Harnesses and models',btn('refreshModels','Refresh models','','small'))+picker.render()+sandboxStatus()
     return catalog+section(isType?'Reusable instructions':'Saved connections',btn('record',isType?'New type':'Add connection','add','small',`data-key="${key}"`))+
-      `<p>${isType?'Types define how an agent works. The base role determines which actions it can take.':'All agents run in Windows MXC. Custom programs run offline.'} Edits apply to future assignments across projects.</p>
+      `<p>${isType?'Types define how an agent works. The base role determines which actions it can take.':'All agents run in the local sandbox. Custom programs run offline.'} Edits apply to future assignments across projects.</p>
       <div class="panel library">${records.map(r=>`<div class="librow"><div><b>${esc(r.name)}</b> <small>v${r.version}</small>
       ${isType?'':`<div data-connection="${esc(r.id)}">${picker.hint(r)}</div>`}
-      <div class="meta">${isType?slots[r.role]:esc(profile(r))}</div><p>${esc(isType?r.instructions:r.notes || r.program || (r.tool==='codex'?'Uses HATT’s separate Codex login.':'Read-only access to your Claude Code login.'))}</p></div>
+      <div class="meta">${isType?slots[r.role]:esc(profile(r))}</div><p>${esc(isType?r.instructions:r.notes || r.program || (r.tool==='codex'?'Uses HATT’s separate Codex login.':'Sessions get a copy of your Claude Code sign-in: an access token that expires, without the refresh token.'))}</p></div>
       <div class="actions">${isType?nav('roles/controls/'+r.id,'Run controls','','subtle'):''}${btn('record','Edit','edit','small',`data-key="${key}" data-id="${r.id}"`)}
       ${btn('copyRecord','Duplicate','','small',`data-key="${key}" data-id="${r.id}"`)}</div></div>`).join('')}</div>`
   }
@@ -105,7 +105,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
         `<div id="customCli" ${custom?'':'hidden'}>${field('Executable on PATH or absolute path','program',record.program,'ollama',false)}
         ${field('Arguments as JSON','args',JSON.stringify(record.args||['run','{model}']),'',false)}
         ${select('Output','format',{text:'Plain text',json:'JSON with text, usage and cost'},record.format)}
-        <p>Prompt arrives on stdin. Arguments support {model}, {role}, {phase}, {effort} and {mode}. Use a trusted, self-contained text program. It runs offline in Windows MXC with no provider login. HATT handles file and tool requests.</p></div>
+        <p>Prompt arrives on stdin. Arguments support {model}, {role}, {phase}, {effort} and {mode}. Use a trusted, self-contained text program. It runs offline in the local sandbox with no provider login. HATT handles file and tool requests.</p></div>
         <div class="pair">${field('USD per million input tokens','inputRate',record.inputRate||'','Optional',false)}
         ${field('USD per million output tokens','outputRate',record.outputRate||'','Optional',false)}</div>`+
         area('Routing notes','notes',record.notes,3,false,'Strengths, relative cost and when to use this connection')+
@@ -157,7 +157,7 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
       const ratings=count(group,'rating')
       const avgTokens=count(group,'tokens')?number(Math.round(sum(group,'tokens')/count(group,'tokens'))):'—'
       return `<article><div class="spread wrap"><b>${esc(roleLabel(r))} ${r.typeVersion?'· v'+r.typeVersion:''}</b> <small>${group.length} call${group.length===1?'':'s'}</small></div>
-        <p>${esc(r.connection)} ${r.connectionVersion?'v'+r.connectionVersion:''} · ${r.demo?'Scripted':esc(r.actualModel||r.model)} · ${esc(r.effort||'Unknown effort')}${r.execution==='harness'?r.shell?' · Sandboxed shell':' · Native session':''}</p>
+        <p>${esc(r.connection)} ${r.connectionVersion?'v'+r.connectionVersion:''} · ${r.demo?'Scripted':esc(r.actualModel||r.model)} · ${esc(r.effort||'Unknown effort')}${r.execution==='harness'?' · '+sessionKind(r):''}</p>
         <dl class="stats">${metric('Completed',finished.length?complete.length+'/'+finished.length:'—')}
         ${metric('Median time',time(median(group.map(x=>x.seconds))))}
         ${metric('Avg tokens',avgTokens)}
@@ -206,11 +206,11 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
   function dispatchInfo(typeId,connectionId,overrides={}) {
     const type=byId('types',typeId), c=byId('connections',connectionId), config=project().config
     return `<p>${esc(type.instructions)}</p>
-    ${control.selectParts(type.role,type.id,'spawn',overrides)}
+    ${control.selectParts(type.role,type.id,'spawn',overrides,false,c.tool)}
     ${type.role==='worker'?`<p>This queues a single slice for implementation and review. The worker gets a separate clone. A merge requires your decision.</p>
     <p>Orchestrator · ${esc(summary(config.planner))}<br>Reviewer · ${esc(summary(config.reviewer))}<br>Check · <code>${esc(JSON.stringify(config.check))}</code><br>Automatic fixes · ${config.repairs}</p>`:
     '<p>One read-only task. Its reply will appear in the run log.</p>'}
-    ${c.tool==='custom'?warn('Custom executable runs offline in Windows MXC. '+c.program):''}`
+    ${c.tool==='custom'?warn('Custom executable runs offline in the local sandbox. '+c.program):''}`
   }
   function namePicker() {
     const names=turkishNames.toSorted(new Intl.Collator('tr').compare)
@@ -282,7 +282,8 @@ export function createAgents({esc,nav,btn,section,field,area,select,when,empty,m
       const data=new FormData(el.form)
       const picker=assignment.querySelector('.controlsPicker')
       const open=picker.querySelector('details').open
-      picker.innerHTML=control.selectParts(role,data.get(role+'Type'),role,control.parts(data,role),data.has(role+'Auto'))
+      const auto=data.has(role+'Auto')
+      picker.innerHTML=control.selectParts(role,data.get(role+'Type'),role,control.parts(data,role),auto,auto?undefined:byId('connections',data.get(role+'Connection'))?.tool)
       picker.querySelector('details').open=open
     }
     if(el.name.startsWith('filter-')) {

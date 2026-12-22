@@ -25,7 +25,7 @@ const fable={value:'fable',resolvedModel:'claude-fable-5-2',description:'Fable 5
 test('Codex account queries initialize once and follow model cursors without a thread or prompt',async t=>{
   const home=temp(t)
   const execute=async(dir,file,args,{environment,input,onLine})=>{
-    assert.equal(dir,codexHome(home))
+    assert.notEqual(dir,codexHome(home))
     assert.equal(environment.CODEX_HOME,dir)
     assert.equal(file,'codex')
     assert.ok(args.includes('app-server'))
@@ -52,6 +52,8 @@ test('Codex account queries initialize once and follow model cursors without a t
     const stdin={write:()=>{}}
     for(const id of [1,2,3])opts.onLine(JSON.stringify({id,result:{data:[astra],nextCursor:'same'}}),stdin)
   }),/cursor/)
+  await assert.rejects(codexAccount(home,'account/rateLimits/read',async()=>assert.fail('Codex started')),/Sign in again/)
+  writeFileSync(path.join(codexHome(home),'auth.json'),'{}')
   const quota=await codexAccount(home,'account/rateLimits/read',async(dir,file,args,opts)=>{
     const stdin={write:s=>assert.ok(['initialized','account/rateLimits/read'].includes(JSON.parse(s).method)),end:()=>{}}
     opts.onLine('{"id":1,"result":{}}',stdin)

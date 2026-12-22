@@ -1,5 +1,6 @@
 import {icon} from './icons.js'
 import {face} from './art.js'
+import {sessionKind} from './controls.js'
 
 const pretty=value=>Number(value.toFixed(1)).toLocaleString('en-US')
 const date=ms=>new Date(ms).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
@@ -122,7 +123,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
       ${comparisons.slice(0,3).map(v=>`<p class="info">${esc(v)}</p>`).join('')}
       ${section('Agent combinations',`<span class="count">${rows.length}</span>`)}
       <div class="panel comparison">${rows.map(g=>`<article><div class="spread wrap"><h3>${esc(g.type)} ${g.typeVersion?'v'+g.typeVersion:''} · ${esc(g.connection)} ${g.connectionVersion?'v'+g.connectionVersion:''}</h3><small>${g.runs} session${g.runs===1?'':'s'}</small></div>
-      <p>${[g.stack,g.kind,phases[g.phase],g.model,g.effort,g.environment,g.execution==='harness'?(g.shell?'Sandboxed shell':'Native session'):''].filter(Boolean).map(esc).join(' · ')}</p>
+      <p>${[g.stack,g.kind,phases[g.phase],g.model,g.effort,g.environment,sessionKind(g)].filter(Boolean).map(esc).join(' · ')}</p>
       <dl class="stats">${tile('Median time',time(g.seconds))}${tile('Failures',g.failed+'/'+g.runs)}
       ${g.phase==='work'?tile('First pass',g.first?g.accepted+'/'+g.first:'—')+tile('Repairs',g.fixes):''}
       ${g.phase==='review'?tile('Disagreements',g.reviews?g.conflicts+'/'+g.reviews:'—')+tile('Useful catches',g.helpful):''}

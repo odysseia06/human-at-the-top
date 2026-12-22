@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
-import { prepareDesktopPackage } from './package.mjs'
+import { prepareDesktopPackage, requireDesktopPlatform } from './package.mjs'
 
 try {
-  if (process.platform !== 'win32') throw new Error('This packaging target requires Windows.')
+  requireDesktopPlatform()
   const app = prepareDesktopPackage()
   const child = spawn(app, [], { stdio: 'ignore', detached: true })
   child.on('error', error => {

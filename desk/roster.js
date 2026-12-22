@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { executable, requireThat, string } from './process.js'
 import { resolvePolicy } from './policy.js'
 import {validModel} from './models.js'
+import {harnesses} from './harnesses.js'
 
 export const roles = ['planner','worker','reviewer','reader']
 const base = [
@@ -74,7 +75,7 @@ export function updateLibrary(state,{key,record,version,remove},models) {
     Object.assign(next,{role:record.role,instructions:string(record.instructions,8000)})
   } else {
     const {tool,effort}=record
-    requireThat(['codex','claude','custom'].includes(tool),'Choose a valid harness.')
+    requireThat(tool==='custom' || Object.hasOwn(harnesses,tool),'Choose a valid harness.')
     const model=string(record.model || '',140,true)
     requireThat(!model || validModel(model),'Enter the model ID without spaces or flags.')
     models.validate({tool,model,effort},prev)

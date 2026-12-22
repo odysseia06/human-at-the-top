@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { lstatSync, realpathSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync, copyFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync, copyFileSync } from 'node:fs'
 import { git, root, requireThat, run } from './process.js'
 import { permitted } from './policy.js'
 
@@ -21,11 +21,30 @@ export function resolveFile(dir,name,policy,create=false) {
   }
   return current
 }
-export function textFile(dir,name,policy) {
+// Read one scoped file through a single descriptor. An agent with a shell can swap
+// a folder for a link between the path check and the open, so confirm afterwards
+// that the descriptor is the regular file still found at the checked path. A
+// pipe swapped in must not block the open, and nothing is read before the check.
+const readFlags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0)|(constants.O_NOCTTY??0)
+export function readScoped(dir,name,policy,max=Infinity,tooLarge='Choose a smaller file.') {
   const file=resolveFile(dir,name,policy)
-  const stat=lstatSync(file)
-  requireThat(stat.isFile() && stat.size<=1024*1024,'Choose a text file of at most 1 MiB.')
-  const text=readFileSync(file,'utf8')
+  const fd=openSync(file,readFlags)
+  try {
+    const opened=fstatSync(fd,{bigint:true})
+    resolveFile(dir,name,policy)
+    const current=lstatSync(file,{bigint:true})
+    requireThat(opened.isFile() && opened.nlink===1n && opened.ino===current.ino && opened.dev===current.dev,
+      'Missing file, link, alias or special file. Use the path exactly as listed.')
+    requireThat(opened.size<=max,tooLarge)
+    // Read only the checked size, even if the file grows meanwhile.
+    const data=Buffer.alloc(Number(opened.size))
+    let read=0
+    for(let n=1;n && read<data.length;read+=n)n=readSync(fd,data,read,data.length-read,read)
+    return data.subarray(0,read)
+  } finally {closeSync(fd)}
+}
+export function textFile(dir,name,policy) {
+  const text=readScoped(dir,name,policy,1024*1024,'Choose a text file of at most 1 MiB.').toString('utf8')
   requireThat(!text.includes('\0') && !text.includes('\ufffd'),'Choose a UTF-8 text file.')
   return text
 }

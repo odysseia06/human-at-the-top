@@ -1,4 +1,4 @@
-import {requireThat} from './process.js'
+import {localShell,requireThat} from './process.js'
 import {textFile} from './sandbox.js'
 import {runDataScript} from './data-script.js'
 
@@ -94,7 +94,7 @@ const BATCH_LIMIT=4
 export const shellInput={type:'string',minLength:1,maxLength:16000}
 export function checkCommand(command) {
   requireThat(typeof command==='string' && command.trim() && command.length<=shellInput.maxLength && !command.includes('\0'),
-    'Use a short PowerShell command.')
+    'Use a short '+localShell+' command.')
 }
 
 export function batchTool(policy) {
@@ -102,7 +102,7 @@ export function batchTool(policy) {
   const key=docker?'tests':'commands'
   const items=docker?{type:'integer',minimum:0,maximum:policy.tests.length-1}:shellInput
   return {name:'run_batch',
-    description:'Run 2–4 '+(docker?'approved Docker test indices':'offline PowerShell commands')+
+    description:'Run 2–4 '+(docker?'approved Docker test indices':'offline '+localShell+' commands')+
       ' in order, each in its own sandbox. Costs one call per command. Stops on the first error. Leave a spare call to receive focused excerpts.',
     inputSchema:{type:'object',additionalProperties:false,required:[key],properties:{
       [key]:{type:'array',minItems:2,maxItems:BATCH_LIMIT,items},focus:focusField

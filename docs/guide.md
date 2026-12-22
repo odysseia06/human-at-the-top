@@ -4,17 +4,17 @@
 
 ## Setup and updates
 
-To build from source on Windows 11, [check for MXC support](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility) and install these tools.
+HATT builds from source on Windows 11 and Linux. On Windows, [check for MXC support](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility) first. The Linux sandbox needs unprivileged user namespaces, which some distributions restrict. Install these tools.
 
-- [Git](https://git-scm.com/install/windows) 2.45.1+ and [Node.js](https://nodejs.org/en/download) 24+ with npm
-- [Windows prerequisites for Tauri](https://v2.tauri.app/start/prerequisites/#windows) (Rust via rustup, C++ Build Tools and WebView2)
+- [Git](https://git-scm.com/downloads) 2.45.1+ and [Node.js](https://nodejs.org/en/download) 24+ with npm
+- Tauri prerequisites for [Windows](https://v2.tauri.app/start/prerequisites/#windows) (Rust via rustup, C++ Build Tools and WebView2) or [Linux](https://v2.tauri.app/start/prerequisites/#linux) (Rust via rustup, a C compiler and WebKitGTK 4.1)
 - The [standalone Codex CLI](https://github.com/openai/codex#installing-and-running-codex-cli) on your `PATH`. HATT uses its sandbox for all agents, including Claude Code, and for checks outside Docker.
 
 The repository pins Rust 1.100.1 in `rust-toolchain.toml`. From the repository root, run `npm start` to build and launch HATT. The local package is unsigned and has no installer. Use **Agents → Run controls → Test sandbox** to check local file restrictions without a subscription.
 
 `npm start` checks the desktop, worker, interface and reader sources before launch. It reuses the current package or rebuilds it when inputs change or packaged files are missing. If an older copy is running, choose **Quit HATT** in the tray when it is idle, then run `npm start` again. A failed build stops the launch. Use `npm run desktop:build` to rebuild without launching.
 
-You can also launch `target/HATT/HATT.exe` directly to skip the source check. Keep its `runtime` folder next to it. Closing the window keeps the queue running in the system tray. Click the tray icon or open HATT again to return. Background notifications announce decisions and permission requests without including project data.
+You can also launch `target/HATT/HATT.exe` directly, or `target/HATT/HATT` on Linux, to skip the source check. Keep its `runtime` folder next to it. Closing the window keeps the queue running in the system tray. Click the tray icon or open HATT again to return. On Linux, use **Open** in the tray menu. Background notifications announce decisions and permission requests without including project data.
 
 <!-- features:start -->
 
@@ -71,16 +71,17 @@ Opening **Agents → Connections** queries the installed harnesses. HATT caches 
 
 ### Claude Code and Codex sessions
 
-HATT starts the CLI inside a fresh Windows MXC sandbox for every assignment, including existing profiles. It grants minimal runtime access, private scratch space, the CLI and a scoped copy of approved files. Only implementation sessions can write that copy. There is no fallback to running an agent directly on the host. The harness manages its conversation, tool use and error recovery. HATT manages time, usage checks, Git, independent reviews and merge approval. A later revision starts a new session with the same agent identity.
+HATT starts the CLI inside a fresh local sandbox for every assignment, including existing profiles. It uses MXC on Windows and Codex's bubblewrap sandbox on Linux. It grants minimal runtime access, private scratch space, the CLI and a scoped copy of approved files. Only implementation sessions can write that copy. There is no fallback to running an agent directly on the host. The harness manages its conversation, tool use and error recovery. HATT manages time, usage checks, Git, independent reviews and merge approval. A later revision starts a new session with the same agent identity.
 
-Built-in harnesses use the [managed network proxy](https://developers.openai.com/codex/permissions/) with a separate domain list per provider. [Windows MXC permits host loopback](https://developers.openai.com/codex/windows/) in this mode, including other local services besides HATT's tool endpoint. Treat those services and the installed CLIs as trusted. HATT's approved web tool is a separate, host-mediated capability. Offline commands, custom programs and project checks receive neither the provider login nor the provider proxy.
+Built-in harnesses use the [managed network proxy](https://developers.openai.com/codex/permissions/) with a separate domain list per provider. [Windows MXC permits host loopback](https://developers.openai.com/codex/windows/) in this mode, including other local services besides HATT's tool endpoint. On Linux, each session has its own loopback. HATT's tool endpoint listens on a random private loopback address, the only local address the proxy lets a session reach. Host services that listen only on 127.0.0.1 stay out of reach, but a service that listens on all interfaces is reachable at that address too. Treat local services and the installed CLIs as trusted. HATT's approved web tool is a separate, host-mediated capability. Offline commands, custom programs and project checks receive neither the provider login nor the provider proxy.
 
-- [Claude Code](https://code.claude.com/docs/en/cli-reference) receives read-only access to the existing `.credentials.json` file. Refresh expired credentials through Claude Code outside HATT. Restricted mode allows Read, Glob and Grep. Implementers also get Write and Edit. Shell access is disabled.
-- [Codex](https://developers.openai.com/codex/noninteractive/) uses ephemeral sessions and a separate writable `CODEX_HOME` under HATT's `codex-account/`. HATT never copies the regular Codex login. Sign in once before approving a run that includes a Codex connection or candidate. The login and usage reader run as local account utilities with fixed arguments and no project context.
-- Codex uses scoped file tools. **Agents → Run controls → Environment → Codex shell outside Docker** adds a PowerShell tool beyond the configured command list. Each call runs in a separate offline MXC sandbox. It shares the disposable workspace, read-only for non-workers. Shell state resets after each call.
+- [Claude Code](https://code.claude.com/docs/en/cli-reference) gets a private copy of your Claude sign-in for each session. HATT reads `.credentials.json` in `CLAUDE_CONFIG_DIR`, or `~/.claude` when that is not set, and copies only the access token, its expiry, scopes and plan details into a configuration folder inside the session's temporary folder. The refresh token and any other saved logins stay out of the copy, the copy is discarded when the session ends, and the original file is never changed. HATT stops with an error if it does not recognize the file, and never follows a link in place of `.credentials.json` itself. The folder may be a link. If the access token has expired or expires within five minutes, the session stops before Claude Code starts. A session cannot refresh the token, so one that expires during a session ends it with Claude Code's authentication error. Refresh expired credentials through Claude Code outside HATT, then start a fresh run. HATT cannot refresh the Claude login itself, so a queue left running stops starting Claude Code sessions once that token expires, until you open Claude Code. Restricted mode allows Read, Glob and Grep. Implementers also get Write and Edit. In Strict [tools mode](#tools-mode) there is no shell. Full tools adds Bash, PowerShell on Windows, and the tools that follow and stop background commands. Web access, delegation, settings, hooks and plugins stay off in both modes.
+- [Codex](https://developers.openai.com/codex/noninteractive/) uses ephemeral sessions and HATT's separate login in `codex-account/`. HATT never copies the regular Codex login. Each session, and each sign-in, model list or usage check, gets a fresh private `CODEX_HOME` that holds only a copy of that login. A session's copy leaves out the refresh token. Codex requires the field, so it holds a placeholder that cannot refresh anything, and sessions cannot reach Codex's sign-in host `auth.openai.com`. A ChatGPT login's copy also leaves out an API key stored beside its tokens. A login that uses an API key has nothing that expires sooner to offer, so the session's copy holds the key itself. HATT stops with an error if it does not support the login's format, which a newer Codex may have written. Signing in again does not change that format. A session's copy is discarded when the session ends, so nothing a session writes reaches the stored login or later runs. Before a Codex session starts, HATT refreshes the login on your computer if it could expire during that session, once for sessions that start together. HATT stores a refreshed login only from these runs outside the sandbox, and only for the same account with a later token. If the refresh fails, the stored login stays unchanged and sessions start while it is still valid. Otherwise, sign in again. If the access token still expires during a session, or the provider rejects it, the session ends with a message saying so. Start a fresh run, or sign in again if it fails again. Cancelling a session or reaching its time limit stops its wait for a refresh at once. A refresh that other sessions are waiting for continues. Sign in once before approving a run that includes a Codex connection or candidate. The login and usage reader run as local account utilities with fixed arguments and no project context.
+- In Strict, Codex uses scoped file tools. **Agents → Run controls → Environment → Codex shell outside Docker** adds a shell tool beyond the configured command list, with PowerShell on Windows and Bash on Linux. Each call runs in a separate offline sandbox with the same toolchain profiles as [project checks](#project-checks). It shares the disposable workspace, read-only for non-workers. Shell state and build output reset after each call. Full tools replaces this option with Codex's own shell and patch tools.
+- In Full tools, the harness runs its own commands inside the session sandbox, which also holds the provider connection. HATT prepares the same toolchain profiles as for [project checks](#project-checks) once for the whole session. Commands can write only the workspace copy, and only for implementers, plus a private scratch folder for build output and caches. HATT's MCP command tool and batching are not offered. Each native tool use, such as a command, search or edit, counts as one tool call.
 - A short-lived local MCP server exposes applicable tools for approved Docker tests, setup, configured services, fixed web pages and scoped file actions. Docker profiles always disable the host shell. Project commands in Docker operate on a snapshot of the proposal. The required check runs again on the committed patch.
-- HATT excludes Git metadata, common credential paths and local harness configuration directories from the working copy. The copy is limited to 256 MiB. Worker imports accept UTF-8 files up to 1 MiB each and 16 MiB combined before and after. HATT validates scope, verifies that the original files still match and collects any requested file approvals before copying edits into the isolated clone. Failed sessions discard the temporary copy. Inspect the approved scope for secrets before starting.
-- Run log records observed tools and terminal usage. Tool counts come from CLI events and MCP requests. HATT can stop an over-budget session after a built-in tool starts. A provider may report token and cost totals only at the end, so a session can exceed a limit. HATT checks totals before importing edits. Context figures describe the launch prompt. The harness controls subsequent compaction. Older text-only sessions remain in the log.
+- HATT excludes Git metadata, common credential paths and local harness configuration directories from the working copy. The copy is limited to 256 MiB. Worker imports accept UTF-8 files up to 1 MiB each and 16 MiB combined before and after. In either tools mode, untracked files that the project's ignore rules exclude, such as build output, are not imported. Those rules are the proposal's `.gitignore` files and the clone's `.git/info/exclude`, not your global excludes. Tracked files are never skipped. HATT validates scope, verifies that the original files still match and collects any requested file approvals before copying edits into the isolated clone. Failed sessions discard the temporary copy. Inspect the approved scope for secrets before starting.
+- Run log records the tools mode, observed tools and terminal usage. Tool counts come from CLI events and MCP requests. HATT can stop an over-budget session after a built-in tool starts. A provider may report token and cost totals only at the end, so a session can exceed a limit. HATT checks totals before importing edits. Context figures describe the launch prompt. The harness controls subsequent compaction. Older text-only sessions remain in the log.
 
 ### Run controls
 
@@ -89,7 +90,7 @@ Open **Agents → Run controls**. Each project has its own settings per agent ty
 | Environment | What the app does |
 | --- | --- |
 | Read-only snapshot | Reads eligible files from the current checkout. Available for planning, reviews and explanations. |
-| Git clone | Applies approved edits in a clone. The project check runs on a fresh scoped copy inside offline MXC. |
+| Git clone | Applies approved edits in a clone. The project check runs on a fresh scoped copy inside the offline local sandbox. |
 | Docker checks | Applies approved edits in the clone. Runs allowed commands, stdio MCP tools and the project check in disposable offline containers with a scoped source copy. |
 
 Use **Test Docker** to run a diagnostic with the local `node:24.17.0-bookworm-slim` image. Set the image for your project in **Environment**. It must be installed locally and include `/bin/sh`, `cp` and your build tools. Pin an image digest for repeatability. The app resolves an image ID at run time and never pulls an image or falls back to a host command. The container runs as UID 1000 with limited CPU, memory and processes. A read-only snapshot excludes Git metadata and common credential files. Commands run on a writable temporary copy. Only edits through the app reach Git. Use an image containing dependencies for the required check.
@@ -103,6 +104,26 @@ Use **Test Docker** to run a diagnostic with the local `node:24.17.0-bookworm-sl
 **Context** controls product and architecture excerpts, related issues, discussion, file lists and tool results. The app estimates tokens from UTF-8 bytes divided by four. It preserves the required task and patch, favors recent results when compacting and stops if the required content cannot fit. The window and reserved output describe the app's prompt allocation. Providers can add their own tokens. The run log retains the latest assembled prompt and a summary of sources.
 
 **Budget** sets wall time, concurrency, tool calls, repair rounds, input, output, cumulative tokens and USD. The orchestrator's request limits include prior planning, assignment, workers, reviews, repairs, retries and subsequent slices. Usage ceilings are checked between replies and can be exceeded by one call. An active limit stops the run if its metric is unavailable. Zero token and USD limits leave those metrics uncapped. Configure USD per million input and output tokens on connections for estimates when provider cost is absent. Claude also receives the remaining USD allowance. A subscription bill may differ.
+
+#### Tools mode
+
+**Tools** under **Environment** decides how a Claude Code or Codex session works. Strict is available everywhere. Full tools runs on Linux and stays unavailable on Windows until it has been verified there, as described below.
+
+| Mode | What the agent gets |
+| --- | --- |
+| **Strict** (default) | HATT's scoped tools. Claude Code reads, searches and, for implementers, edits with its own file tools. Codex uses HATT's file tools and the optional Codex shell. Docker tests, setup and web pages follow **Permissions**. |
+| **Full tools** | The harness's own shell, search and edit tools inside the session sandbox. HATT does not approve each command, including tests and installs. **Run tests** and **Install dependencies** cover HATT's Docker tools only and do not limit these commands. Edits still pass the import checks, the project check runs on a fresh copy of the committed patch and every merge needs your approval. |
+
+Full tools applies to Claude Code and Codex outside Docker. Docker profiles and custom CLIs always run Strict. A session gets no tools at all with a limit of zero tool calls, or while the orchestrator selects agents. When you switch to Full and the tool call limit is still the default 24, HATT raises it to 200 and says so. Switching back to Strict keeps the raised limit. Change it under **Budget**. The confirmation dialog, **Run controls** and **Run log** show the mode. Profiles saved before this choice existed stay Strict.
+
+Consider what a Full session can reach before choosing it.
+
+- Commands in the session can read the session's copy of that harness's login: an access token that expires, without the refresh token, or the API key when HATT's Codex login uses one. The login cannot be renewed from the session.
+- General downloads fail, and so do installs that need one. The provider's own domains stay reachable, so a command could send data there.
+- On Linux, host services that listen only on 127.0.0.1 are out of reach, but a service listening on all interfaces is reachable.
+- Edits stay in the disposable workspace until HATT imports them. Reviewers, orchestrators and analysts get a read-only workspace.
+
+On Windows, Full tools is unavailable until it has been verified there, because the Windows sandbox still lets a session reach every service on 127.0.0.1, including HATT's own. The option is disabled with that reason. A profile already saved as Full stays visible and can be changed. Its runs stop with the same reason. They never fall back to Strict.
 
 ### Session continuity
 
@@ -147,11 +168,11 @@ Native sessions can group two to four permitted sandbox commands or approved Doc
 
 **Run data scripts** is a separate permission under **Agents → Run controls → Permissions**. The default, **Ask me**, lets you review the input name and exact JavaScript before each run. Choose **Deny** to disable scripts or **Allow** to permit scripts for that profile. The agent also needs Focused replies. For example, a script can count errors by category in a large report and print just the totals.
 
-HATT passes one listed UTF-8 file or saved result of up to 1 MiB into a fresh offline Windows MXC sandbox or the selected Docker image. The script receives no project mount. Docker needs an image with a compatible Node.js runtime. An unavailable sandbox stops the operation. Scripts have 15 seconds and a 20,000-byte output limit. The script and its printed output can appear in run history. These settings do not change the scope of other tools or the required project check.
+HATT passes one listed UTF-8 file or saved result of up to 1 MiB into a fresh offline local sandbox or the selected Docker image. The script receives no project mount. Docker needs an image with a compatible Node.js runtime. An unavailable sandbox stops the operation. Scripts have 15 seconds and a 20,000-byte output limit. The script and its printed output can appear in run history. These settings do not change the scope of other tools or the required project check.
 
 ### Custom agents
 
-Choose **Custom CLI or local model runner** for a trusted self-contained executable that accepts the prompt on standard input. Custom programs run in offline MXC with an empty working directory. For an interpreter, HATT can grant read access to one absolute JS, Python or PowerShell script as the first argument. Programs needing a remote API, local model server or access to a user profile will fail. Never put credentials in the arguments or prompts.
+Choose **Custom CLI or local model runner** for a trusted self-contained executable that accepts the prompt on standard input. Custom programs run in the offline local sandbox with an empty working directory. For an interpreter, HATT can grant read access to one absolute JS, Python or PowerShell script as the first argument. Programs needing a remote API, local model server or access to a user profile will fail. Never put credentials in the arguments or prompts.
 
 See the [custom command protocol](development.md#custom-command-protocol) for arguments, tool calls and response formats.
 
@@ -175,11 +196,11 @@ Choose **Run selected**. HATT runs a copy of the captured files in the implement
 
 | Test | Execution requirements |
 | --- | --- |
-| Node.js `node:test` | The bundled Node runtime in Windows MXC or a prepared Node Docker image. |
+| Node.js `node:test` | The bundled Node runtime in the local sandbox or a prepared Node Docker image. |
 | Vitest | A prepared environment with Vitest 3–5 and dependencies resolvable from the source copy. For Docker, dependencies can live at `/node_modules` above `/work`. |
-| pytest and unittest | A usable isolated Python interpreter with dependencies installed. Use a Docker image with `python3` if the Windows launcher or Python packages are unavailable in MXC. |
-| Go | A top-level test in a captured module with an installed Go toolchain. Go runs offline with CGO disabled. Vendor any external dependencies. |
-| Rust | A standard `#[test]` in a Cargo library, binary or integration test. Use the installed default rustup toolchain and linker in Windows MXC or a local Linux Rust image with vendored dependencies. |
+| pytest and unittest | A usable isolated Python interpreter with dependencies installed. Use a Docker image with `python3` if the Windows launcher or Python packages are unavailable in the local sandbox. |
+| Go | A top-level test in a captured module with an installed Go toolchain. Go runs offline with CGO disabled. Vendor any external dependencies. Linux requires a Docker image with Go. |
+| Rust | A standard `#[test]` in a Cargo library, binary or integration test. Use the installed default rustup toolchain and linker in Windows MXC or a local Linux Rust image with vendored dependencies. Linux requires the Docker image. |
 | Other recognized tests, including Jest | Inspect captured code and assertions. Configure the [project check](#project-checks) for suite execution. |
 
 Set the implementer’s environment and permissions in **Agents → Run controls**. HATT uses an installed Docker image by ID for the whole experiment. It never downloads packages during a test or falls back to the host. Missing tools and dependencies appear in the recorded result.
@@ -209,6 +230,27 @@ Inspect check results, compare independent reviews and request changes on specif
 ### Project checks
 
 Configure one required check as a JSON argument list, for example `["cargo","test","--locked"]` or `["node","--test"]`. Use a native executable on PATH or an absolute path. There is no implicit shell. A failed required check blocks the merge. With no check configured, the owner must explicitly accept that gap.
+
+| Result | What happened | What HATT does |
+| --- | --- | --- |
+| **Passed** | The command finished with exit code 0. | Continues to the reviews. |
+| **Failed** | The command finished with another exit code. | Continues to the reviews, which can request a repair. |
+| **Timed out** | The command exceeded the run's time limit. | Stops the run before the reviews. No repair is requested. |
+| **Stopped** | Something outside HATT, such as a memory limit, ended the command with a signal after it started. | Stops the run before the reviews. No repair is requested. |
+| **Could not run** | The sandbox, Docker or the command itself was unavailable. | Stops the run before the reviews. No repair is requested. |
+
+The last three say nothing about the patch and still block the merge. Fix the cause, then choose **Start fresh run**. The previous checkout stays available for inspection.
+
+The local sandbox hides your home folder and has no network. HATT adds read-only toolchain profiles for the project:
+
+- **Rust**, when a `Cargo.toml` is in the file scope. HATT asks rustup 1.28 or newer on your computer which toolchain the project selects, including `rust-toolchain.toml` and `rustup override`, and never installs a toolchain, component or target. Only a toolchain inside rustup's own toolchains folder is used. Cargo gets a fresh home with checksum-verified crates from your local Cargo cache for each captured `Cargo.lock`, and builds outside the working copy. Your `~/.cargo` folder, its configuration and credentials stay hidden. If a crate is missing from the cache, including one the patch adds, the check could not run. Run `cargo fetch` for the project on your computer, then start a fresh run. Projects with a `Cargo.toml` still run other checks when no Rust toolchain is available. If such a check then fails because it cannot find Cargo, it could not run.
+- **Node**, when the project has a `package.json` or the check runs Node or npm. The sandbox can read the `node` program from your PATH and its global `node_modules`, also when installed with nvm, fnm or volta, but not the folder around them or the rest of your home folder. `node`, `npm` and `npx` are on the check's PATH. On Windows, HATT starts npm and npx with `node.exe` and their JavaScript entry. pnpm and Yarn are not supported there, and HATT does not start `.cmd` scripts. An ignored `node_modules` folder beside a `package.json` in your project appears in the copy with read access only. On Linux, a check cannot change or delete it. HATT skips a `node_modules` that resolves outside the project and notes it when the check fails. Tools that write into `node_modules`, for example caches, fail.
+
+A [Full tools](#tools-mode) session gets the same profiles once for its whole run, so the agent's own builds and tests use your installed toolchains offline. HATT still runs the required check on a fresh copy, whatever the agent's runs showed.
+
+Dependencies come only from what you installed. Packages the patch adds are missing until you install them in your project. Workspace links from `node_modules` to the project's own packages, as npm, Yarn and pnpm workspaces create, do not resolve in the copy, because HATT never makes your project folder readable.
+
+On Linux, a check can reach servers it starts on its own loopback, but not other services on your computer. Use Docker checks with a prepared image for projects that need other files from your home folder or a network.
 
 HATT commits the patch, runs the check and asks the orchestrator and reviewer to assess the same commit independently. Neither sees the other’s verdict. Each repair requires a fresh check and both reviews.
 
@@ -287,6 +329,20 @@ The [searchable tool replies](#searchable-tool-replies) log counts excerpts and 
 
 A slice can use up to 11 agent sessions with two repair rounds, or 12 with automatic selection. A session can make multiple model calls as the agent requests tools. A batch can contain 1–12 slices. Planning messages, analyst requests, manual retries and restarts add sessions.
 
+### App log and inspection
+
+HATT writes a local log to `logs/` in the app data directory. It records app starts with the build commit, stage and check durations, session outcomes, refused requests, internal errors with their stack and unexpected worker exits.
+
+| File | Contents |
+| --- | --- |
+| `app.jsonl` | Worker events, one JSON object per line. HATT keeps up to five files of 1 MiB. |
+| `desktop.jsonl` | Worker starts and exits recorded by the desktop window, with one previous file. |
+| `worker-stderr.log` | Up to 256 KiB of unfiltered error output from the latest worker, with one previous file. |
+
+The two JSON logs leave out prompts, replies, patches and full tool output. HATT redacts paths, addresses and likely credentials in error messages, which can still quote a short excerpt. Read an entry before sharing it.
+
+From a source checkout, `npm run --silent inspect` prints a JSON report on the app, projects, checks and recent errors. It opens the workspace read-only and works while HATT is running. Add `-- --request 12` for one request with its stages, checks, verdicts and sessions, `-- --log` for log entries or `-- --probe` to test the sandbox. Request reports include titles and redacted check output. The `signals` list points to evidence worth reading. It does not judge whether a patch is correct.
+
 ### Learn from results
 
 **Learning** compares first-pass acceptance, repairs, failed sessions, median time, owner ratings and reviewer disagreement. Open a named session to record a useful catch, false alarm, unnecessary complexity or regression.
@@ -307,4 +363,4 @@ Automatic selection can use aggregate outcomes as a tie-breaker after three comp
 
 Use this single-user app on a trusted computer. The desktop worker uses private pipes. The optional browser server and per-session MCP tools listen on IPv4 loopback. Treat the local account, repositories, installed CLIs, images and check commands as trusted. HATT still performs file imports, Git operations and approved web requests on the host. Review the configured command and repository before approving. Agent calls can send code, notes and discussion to the selected provider. Factual Catch Up briefs require no model calls.
 
-The default app data directory is `~/.hatt-desk`. Set `HATT_HOME` to change it. It holds the queue in `desk.sqlite`, isolated clones under `runs/` and the Rust evidence store under `history/`. Keep the app data directory outside all checkouts. Local records can contain source, prompts and tool output. Retained clones consume disk space. Back up state before upgrades.
+The default app data directory is `~/.hatt-desk`. Set `HATT_HOME` to change it. It holds the queue in `desk.sqlite`, isolated clones under `runs/`, the Rust evidence store under `history/` and the [app log](#app-log-and-inspection) under `logs/`. Keep the app data directory outside all checkouts. Local records can contain source, prompts and tool output. Retained clones consume disk space. Back up state before upgrades.

@@ -3,7 +3,7 @@ import {face} from './art.js'
 import {createAgents} from './roster.js'
 import {createOverview} from './overview.js'
 import {createWorkspace} from './workspace.js'
-import {createEvidence,reviewEvent} from './evidence.js'
+import {checkStatus,createEvidence,reviewEvent} from './evidence.js'
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {createPlaytests} from './playtests.js'
@@ -195,7 +195,7 @@ function agents() {
   ${section('Run limits')}<div class="pair">${select('Maximum automatic fixes','repairs',['0','1','2'],String(p.config.repairs))}
   <label>Minutes per call or check<input name="minutes" type="number" min="1" max="60" required value="${p.config.minutes}"></label></div>
   <fieldset ${p.demo?'disabled':''}>${section('Local verification')}${field('Required check as a JSON argument list','check',JSON.stringify(p.config.check),'["cargo","test","--locked"]')}
-  <p>Use an executable and arguments, for example <code>["cargo","test"]</code>. Checks run offline in the chosen Docker image or a disposable Windows sandbox. Use [] to require a manual acknowledgment. Remote CI is unknown.</p>
+  <p>Use an executable and arguments, for example <code>["cargo","test"]</code>. Checks run offline in the chosen Docker image or a disposable local sandbox. Use [] to require a manual acknowledgment. Remote CI is unknown.</p>
   ${section('Obsidian')}${field('Project notes folder','vault',p.config.vault,'Absolute folder path',false)}
   <p>Import a Markdown note when creating a request or save a plan as a new draft. Existing notes are never replaced.</p>
   </fieldset><button class="primary">Save settings</button></fieldset></form>`)
@@ -228,7 +228,7 @@ function runEvidence(i) {
       ${author(reviewEvent(i.events,v))}<b>${roles[v.role]}</b>
       <span class="tag ${v.verdict==='approve'?'green':'red'}">${v.verdict==='approve'?'Approved':'Changes requested'}</span></div>
       <p>${esc(v.summary)}</p>${v.findings.map(f=>warn(f)).join('')}</article>`).join('')}
-    ${latest ? `<details><summary>Local check · ${latest.status} · ${short(latest.head)}</summary><pre>${esc(latest.output)}</pre></details>`:''}
+    ${latest ? `<details><summary>Local check · ${esc(checkStatus(latest))}${latest.seconds==null?'':' · '+latest.seconds.toFixed(1)+'s'} · ${short(latest.head)}</summary><pre>${esc(latest.output)}</pre></details>`:''}
     <p>Remote CI unknown. ${i.config.check.length?'Required command on this run':'No local check configured.'}</p>
     ${i.config.check.length?`<code>${esc(JSON.stringify(i.config.check))}</code>`:''}
     <p class="path">Worker clone<br>${esc(r.dir)}</p>${globalView.rounds(i)}`
