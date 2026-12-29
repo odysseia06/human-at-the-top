@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {workflowReview} from '../workflow-review.js'
+import {corrections} from '../corrections.js'
 import {createOverview,revisionReasons} from '../../web/overview.js'
 
 const now=Date.UTC(2026,3,8,12)
@@ -74,6 +75,7 @@ function learningView(projects,beforeReview=()=>{},imports=[]) {
   const api=async (action,options)=>{
     if(action==='learning')return {groups:[],pairs:[],total:0}
     if(action==='importedSessions')return imports
+    if(action==='corrections')return corrections({projects},options)
     assert.equal(action,'workflowReview')
     await beforeReview(options)
     return workflowReview(projects,options,now)

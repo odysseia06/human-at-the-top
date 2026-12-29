@@ -1,6 +1,7 @@
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {createAgents} from './roster.js'
+import {filterCorrections} from './corrections.js'
 import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
 import {checkStatus,createEvidence,reviewEvent} from './evidence.js'
@@ -442,6 +443,7 @@ async function action(el) {
       }
       return action({dataset:{do:'new'}})
     case 'close': return dialog.close()
+    case 'editCorrection':case 'deleteCorrection':case 'copyCorrection':
     case 'importSessions':case 'removeSessions':
     case 'toggleSample': case 'refreshLimits': case 'reading':return globalView.action(el)
     case 'retryReview': {
@@ -562,6 +564,12 @@ async function submit(form) {
   if(op.startsWith('annotation'))return annotations.submit(form)
   switch(op) {
     case 'policy':case 'record':case 'removeRecord':case 'dispatch':case 'rating':return roster.submit(form)
+    case 'saveCorrection':case 'removeCorrection': {
+      const {scope,groupId,version,requirement,kind}=values
+      const refs=data.getAll('evidence').map(value=>JSON.parse(value))
+      await api(op,{scope,groupId,version:version?Number(version):undefined,requirement,kind,refs})
+      break
+    }
     case 'sessionPick':return globalView.previewSessions(form)
     case 'sessionImport':await api(op,{token:values.token});break
     case 'sessionRemove':await api(op,{...values,inputs:Number(values.inputs)});break
@@ -644,6 +652,7 @@ dialog.addEventListener('close',()=>{
 })
 document.addEventListener('submit',e=>{e.preventDefault();guard(()=>submit(e.target),e.submitter)})
 document.addEventListener('input',e=>{
+  if(e.target.form?.id==='saveCorrection'&&['evidence','findRevision'].includes(e.target.name))filterCorrections(e.target.form)
   if(e.target.id==='timeSlider')workspace.scrub(e.target)
   if(e.target.id==='filter') { workQuery=e.target.value; $('#rows').innerHTML=workRows() }
 })

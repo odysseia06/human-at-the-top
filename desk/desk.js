@@ -20,6 +20,7 @@ import {harnesses} from './harnesses.js'
 import {toolsMode,toolsView} from './harness-tools.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
+import {corrections,correctionChoices,changeCorrection} from './corrections.js'
 import {SessionImports} from './session-import.js'
 import {revisionReasons,workflowReview} from './workflow-review.js'
 import {workspace,testEvidence} from './workspace.js'
@@ -436,6 +437,13 @@ export class Desk {
       const result=action==='sessionImport'?this.imports.apply(input):this.imports.remove(input)
       this.save()
       return result
+    }
+    if(action==='corrections')return corrections(this.state,input)
+    if(action==='correctionChoices')return correctionChoices(this.state,input)
+    if(action==='saveCorrection'||action==='removeCorrection'){
+      changeCorrection(this.state,input)
+      this.save()
+      return
     }
     if(action==='workflowReview')return workflowReview(this.state.projects,input)
     if(action==='usage')return this.usage.refresh(input.force===true)

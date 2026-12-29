@@ -355,6 +355,16 @@ The summary includes decisions without a selected reason. It excludes older even
 
 Automatic selection can use aggregate outcomes as a tie-breaker after three comparable sessions. Matching includes technology, request kind, stage, agent type and connection versions, model, effort and environment. Only approved candidates are eligible. Historical prompts, diffs and personal feedback text stay out of the selection evidence. Disable this in **Project defaults**. A small sample or a disagreement alone says little about quality.
 
+### Link recurring corrections
+
+In **Learning → Recurring corrections**, choose **Link revisions**. Describe the expected behavior and select **Instruction** or **Regression check**. Search by project, request number, title or reason. Select only revisions about the same requirement. The list includes all dates and the owner labels **Missed requirement**, **Regression** and **Multiple reasons**. Daybook, imported sessions and automatic repairs are excluded.
+
+Save a single example to revisit later. A draft appears when you link at least two different requests. Several rounds on the same request count once toward that threshold. Use **All real projects** to link across projects and see those groups. A project filter shows groups entirely within that project.
+
+Open an evidence link to review the original request activity. **Edit links** changes your wording, draft type or selection. Missing evidence or fewer than two requests hides the draft. **Remove** deletes the group and preserves the original revisions.
+
+**Copy draft** copies your wording with one verification step. HATT stores the links and expected behavior locally. It does not analyze conversations, call a model, edit instructions, change agent selection or send the draft to agents.
+
 ### Import local sessions
 
 In **Learning**, choose **All real projects** and **Import sessions**. Select individual JSONL session logs, usually under `~/.claude/projects` or `~/.codex/sessions`. Choose **Known HATT runs** separately for logs from HATT agents. The app never scans either folder for imports. A batch can contain up to 100 files, 256 MB and 8,000 input turns.

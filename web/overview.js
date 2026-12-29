@@ -1,3 +1,4 @@
+import {createCorrections} from './corrections.js'
 import {createSessionImport} from './session-import.js'
 import {icon} from './icons.js'
 import {face} from './art.js'
@@ -23,6 +24,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
   const sessions=createSessionImport({api,btn,esc,modal,section,select,names})
   let projects=[],learn,filter={},scope='',hideSample=false
   const jump=(id,route,body,cls)=>`<button class="${cls}" type="button" data-do="switch" data-id="${esc(id)}" data-route="${esc(route)}">${body}</button>`
+  const links=createCorrections({api,btn,esc,modal,notice,section,select,jump,reasons:revisionReasons})
   function meter(provider,compact) {
     const s=read().state.usage[provider],r=s.current
     const short=provider==='claude'?'Waiting for Claude Code':'No current reading'
@@ -133,11 +135,15 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
       <dl class="stats">${breakdown}</dl>
       <div class="revisionLinks">${rows}</div></div>${coverage}`
   }
-  function learning() {
+  function projectNames() {
     const names=new Map()
     for(const group of Map.groupBy(read().state.projects,p=>p.name).values()) {
       group.forEach((p,i)=>names.set(p.id,p.name+(group.length>1?' ('+(i+1)+')':'')+(p.demo?' · Sample':'')))
     }
+    return names
+  }
+  function learning() {
+    const names=projectNames()
     const records=learn.groups
     const choices=(key,caption)=>select(caption,'learn-'+key,{'':'All',...Object.fromEntries([...new Set(records.map(r=>r[key]))].map(v=>[v,key==='phase'?phases[v]||v:v]))},filter[key]||'')
     const rows=records.filter(g=>Object.entries(filter).every(([k,v])=>!v||g[k]===v))
@@ -156,6 +162,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
       `<div class="learningScope">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(names)},learn.scope)}
       ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}</div>
       ${ownerRevisions(learn.revisions,names)}
+      ${learn.demo?'':links.panel(learn.corrections,names,learn.scope)}
       ${learn.scope?'':sessions.panel(learn.imports)}
       ${section('Agent combinations',`<span class="count">${rows.length}</span>`)}
       <p>Compare the same request type, technology, role and instructions. Three completed attempts make a group eligible to inform automatic selection. Your approved choices still apply.</p>
@@ -197,10 +204,11 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(page==='learning') {
       const demo=!!read().state.projects.find(p=>p.id===scope)?.demo
       const options={scope,demo}
-      const [results,revisions,imports]=await Promise.all([
-        api('learning',options),api('workflowReview',options),scope?[]:api('importedSessions')
+      const [results,revisions,imports,corrections]=await Promise.all([
+        api('learning',options),api('workflowReview',options),scope?[]:api('importedSessions'),
+        demo?null:api('corrections',options)
       ])
-      if(options.scope===scope)learn={...results,revisions,imports,demo,scope}
+      if(options.scope===scope)learn={...results,revisions,imports,corrections,demo,scope}
     }
   }
   async function update(force=false) {
@@ -213,6 +221,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
   }
   function action(el) {
     const {do:op,provider}=el.dataset
+    if(op==='editCorrection'||op==='deleteCorrection'||op==='copyCorrection')return links.action(el,learn,projectNames())
     if(op==='importSessions')return sessions.open()
     if(op==='removeSessions')return sessions.remove(learn.imports[el.dataset.index])
     if(op==='toggleSample'){hideSample=!hideSample;return refresh()}
