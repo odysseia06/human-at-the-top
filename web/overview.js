@@ -2,6 +2,11 @@ import {icon} from './icons.js'
 import {face} from './art.js'
 import {sessionKind} from './controls.js'
 
+export const revisionReasons={
+  unspecified:'No reason selected', missed:'Missed requirement', regression:'Regression',
+  explore:'Exploring an alternative', scope:'Changed requirement', mixed:'Multiple reasons'
+}
+
 const pretty=value=>Number(value.toFixed(1)).toLocaleString('en-US')
 const date=ms=>new Date(ms).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
 const names={codex:'Codex',claude:'Claude Code'}

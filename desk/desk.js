@@ -601,10 +601,12 @@ export class Desk {
         for(const slice of item.slices)slice.id??=randomUUID()
         event(item,'owner','Approved the plan and run settings.')
       } else if(action==='resolveReview' && ['blocked','ready'].includes(item.status)) {
-        const r=item.run
+        const r=item.run,round=r?.rounds?.at(-1)
         const decision=projectDecisions(this,p,{includeProviderLimits:false}).items.get(item.id)
-        requireThat(r?.head===input.head && r.rounds?.at(-1)?.head===input.head && decision?.canResolveReview &&
+        requireThat(round && r.head===input.head && round.head===input.head && decision?.canResolveReview &&
           (!input.key || input.key===decision.key),'This review changed or the repair limit was reached. Start a fresh run.')
+        const {revisionReason:reason='unspecified'}=input
+        requireThat(['unspecified','missed','regression','explore','scope','mixed'].includes(reason),'Unknown revision reason.')
         const selected=input.selection?.annotationIds?.length
           ? selectedAnnotations(p,item,{...input.selection,target:'diff'}) : null
         const guidance=string(input.guidance||'',5000,!!selected)
@@ -612,7 +614,8 @@ export class Desk {
         item.revisionNotes=selected?.text||''
         if(selected)recordAnnotationUse(selected.notes,'revision',r.head)
         Object.assign(item,{status:'queued',stage:'',guidance,error:'',resume:{head:r.head,guidance}})
-        event(item,'owner','Requested a revision of the reviewed patch.'+(guidance?' '+guidance:''))
+        const revision=round.id?{roundId:round.id,workerId:round.workerId,reason}:undefined
+        event(item,'owner','Requested a revision of the reviewed patch.'+(guidance?' '+guidance:''),{revision})
       } else if (action === 'retry' && item.slices.length && ['cancelled','blocked','ready'].includes(item.status)) {
         const config=this.assignment(p,input)
         item.guidance = string(input.guidance || '', 5000, true)

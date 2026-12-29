@@ -1,7 +1,7 @@
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {createAgents} from './roster.js'
-import {createOverview} from './overview.js'
+import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
 import {checkStatus,createEvidence,reviewEvent} from './evidence.js'
 import {createAnnotations} from './annotations.js'
@@ -454,6 +454,7 @@ async function action(el) {
       annotations.setContext(await api('annotationContext',{id:i.id,target:'diff'}))
       return modal('Request a revision',`<input type="hidden" name="head" value="${esc(i.run.head)}"><input type="hidden" name="key" value="${esc(i.decision.key)}">
         <p>Revise ${short(i.run.head)} with the approved team. This uses a repair round and requires fresh checks and both reviews.</p>`+
+        select('Revision reason (optional)','revisionReason',revisionReasons,'unspecified')+
         area('Your decision and required changes','guidance','',5,false,'Describe a change or select a comment below')+annotations.handoff('diff'),'Revise this patch','resolveReview')
     }
     case 'recordPlaytest':case 'splitPlaytest':return playtests.action(el,i,{demo:p.demo})
@@ -563,7 +564,7 @@ async function submit(form) {
     case 'playtestRow':await playtests.save(form,i);break
     case 'retryReview':await api(op,{id:i.id,token:values.token});dest='item/'+i.id+'/activity';break
     case 'decisionFollowup':dest=await decisions.followup(values);break
-    case 'resolveReview':await api(op,{id:i.id,head:values.head,key:values.key,guidance:values.guidance,selection:annotations.selection(form)});dest='item/'+i.id+'/activity';break
+    case 'resolveReview':await api(op,{id:i.id,head:values.head,key:values.key,guidance:values.guidance,revisionReason:values.revisionReason,selection:annotations.selection(form)});dest='item/'+i.id+'/activity';break
     case 'connect':case 'createProject':
       localStorage.setItem('hatt-project',await api(op,values))
         workspace.reset()

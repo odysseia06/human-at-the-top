@@ -64,7 +64,9 @@ test('owner handoff withdraws approval and preserves both rounds on the shipped 
   desk=new Desk(state,agent)
   const selection={run,head,annotationIds:[chosen],annotationRevisions:[1]}
   await call('mode',{mode:'paused'})
+  const round=request().run.rounds.at(-1)
   await call('resolveReview',{head,selection})
+  assert.deepEqual(request().events.at(-1).revision,{roundId:round.id,workerId:round.workerId,reason:'unspecified'})
   await settle('queued')
   await assert.rejects(call('merge',{head}),/changed/)
   await call('mode',{mode:'active'})

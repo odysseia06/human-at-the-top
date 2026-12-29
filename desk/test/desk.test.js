@@ -1627,9 +1627,13 @@ test('owner can revise an existing disputed patch and review again, with linked 
   const {head,dir}=w.item.run
   assert.equal(w.p.items.length,2)
   assert.equal(w.p.items[1].origin.item,w.item.id)
+  const round=w.item.run.rounds[0]
+  const revisions=()=>w.item.events.filter(e=>e.revision).map(e=>e.revision)
   await assert.rejects(w.call('resolveReview',{head:'stale',guidance:'Try UTC.'}),/changed/)
-  await w.call('resolveReview',{head,guidance:'Use UTC.'})
+  assert.deepEqual(revisions(),[])
+  await w.call('resolveReview',{head,guidance:'Use UTC.',revisionReason:'missed'})
   await settled(w.desk)
+  assert.deepEqual(revisions(),[{roundId:round.id,workerId:round.workerId,reason:'missed'}])
   assert.equal(w.item.status,'ready',w.item.error)
   assert.equal(w.item.run.dir,dir)
   assert.notEqual(w.item.run.head,head)
@@ -1638,6 +1642,9 @@ test('owner can revise an existing disputed patch and review again, with linked 
   assert.equal(w.p.items.length,2)
   await w.call('merge',{head:w.item.run.head,acceptMissing:true,tryout:true})
   assert.equal(w.item.tryout.status,'pending')
+  const reopened=new Desk(w.desk.home)
+  t.cleanups.push(()=>reopened.db.close())
+  assert.deepEqual(reopened.get(w.p.id).items[0].events.find(e=>e.revision).revision,revisions()[0])
   const groups=await w.call('portfolio')
   assert.ok(groups[0].items.some(i=>i.tryout==='pending'))
   const team=(await w.call('learning')).pairs[0]
@@ -1645,6 +1652,45 @@ test('owner can revise an existing disputed patch and review again, with linked 
   assert.equal(team.rounds,2)
   await w.call('playtest',{outcome:'changes',note:'Show the date in the toolbar'})
   assert.equal(w.p.items[2].status,'inbox')
+})
+test('ready patch revision validates the reason, records one decision and keeps it through a fresh run',async t=>{
+  const calls=[]
+  const w=await workspace(t,async args=>{
+    calls.push({phase:args.phase,text:args.prompt+'\n'+args.packet})
+    return args.phase==='work'?worker(args):answer(ok)
+  })
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  const {head,rounds:[round]}=w.item.run
+  const input={head,guidance:'Keep the daily total.'}
+  const before=w.item.events.length
+  for(const revisionReason of ['other',null,['scope'],'constructor'])
+    await assert.rejects(w.call('resolveReview',{...input,revisionReason}),/revision reason/i)
+  assert.equal(w.item.events.length,before)
+  assert.equal(w.item.status,'ready')
+  await w.call('mode',{mode:'paused'})
+  await w.call('resolveReview',{...input,revisionReason:'explore'})
+  await assert.rejects(w.call('resolveReview',input),/changed/)
+  const decisions=()=>w.item.events.filter(e=>e.role==='owner'&&e.revision).map(e=>e.revision)
+  const expected=[{roundId:round.id,workerId:round.workerId,reason:'explore'}]
+  assert.deepEqual(decisions(),expected)
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(calls.slice(3).map(c=>c.phase),['work','review','review'])
+  assert.match(calls[3].text,/Keep the daily total/)
+  assert.doesNotMatch(JSON.stringify(calls),/explore|revisionReason/)
+  await w.call('retry');await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(decisions(),expected)
+})
+test('revision of a legacy round without an ID still queues without inventing evidence',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  delete w.item.run.rounds[0].id
+  await w.call('resolveReview',{head:w.item.run.head,guidance:'Try a second layout.'})
+  assert.equal(w.item.status,'queued')
+  assert.equal(w.item.events.at(-1).revision,undefined)
 })
 test('an interrupted repair carries the reconciled advice only to the next worker with matching scope',async t=>{
   const calls=[]
