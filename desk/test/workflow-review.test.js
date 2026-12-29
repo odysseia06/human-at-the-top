@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {workflowReview} from '../workflow-review.js'
+import {createOverview,revisionReasons} from '../../web/overview.js'
 
 const now=Date.UTC(2026,3,8,12)
 const start=now-7*86400000
@@ -67,4 +68,50 @@ test('never reads discussion or returns guidance, notes or unrecognized reason t
   const result=workflowReview([project('alpha',item(1,event))],{},now)
   assert.equal(result.counts.unspecified.decisions,1)
   assert.doesNotMatch(JSON.stringify(result),/private/)
+})
+
+function learningView(projects) {
+  const api=async (action,options)=>{
+    if(action==='learning')return {groups:[],pairs:[],total:0}
+    assert.equal(action,'workflowReview')
+    return workflowReview(projects,options,now)
+  }
+  const view=createOverview({
+    api,read:()=>({state:{projects:projects.map(p=>({...p,name:p.id}))}}),
+    refresh:()=>view.load('learning'),heading:text=>text,nav:()=>'',
+    section:(text,extra='')=>text+extra,select:label=>label,empty:text=>text,
+    esc:String,when:time=>new Date(Date.parse(time)).toISOString()
+  })
+  return view
+}
+
+test('Learning shows reason counts and links once to each affected request, independent of comparison filters',async ()=>{
+  const view=learningView(examples())
+  await view.load('learning')
+  await view.change({name:'learn-phase',value:'review'})
+  const html=view.learning()
+  assert.match(html,/Owner revisions in the last 7 days/)
+  assert.match(html,/3 revisions across 2 requests/)
+  assert.match(html,/All revisions labeled/)
+  assert.ok(html.includes(new Date(now-1).toISOString()))
+  assert.match(html,/Missed requirement/)
+  assert.match(html,/Exploring an alternative/)
+  assert.deepEqual([...html.matchAll(/data-id="alpha" data-route="item\/(\d+)\/activity"/g)].map(m=>m[1]),['2','1'])
+  assert.ok(html.indexOf('Owner revisions')<html.indexOf('Technology'))
+  assert.doesNotMatch(html,/private/)
+  assert.deepEqual(Object.keys(revisionReasons).sort(),Object.keys(workflowReview([],{},now).counts).sort())
+})
+
+test('Learning shows empty coverage, marks sample results and resets them on project change',async ()=>{
+  const view=learningView([{...project('sample',item(1,decision('a','unspecified'))),demo:true},project('empty')])
+  await view.load('learning')
+  assert.match(view.learning(),/No owner revisions recorded in this period/)
+  assert.match(view.learning(),/unclassified/)
+  await view.change({name:'learnScope',value:'sample'})
+  assert.match(view.learning(),/Daybook is simulated/)
+  assert.match(view.learning(),/1 revision across 1 request\b/)
+  assert.match(view.learning(),/1 without a reason/)
+  assert.match(view.learning(),/data-id="sample" data-route="item\/1\/activity"/)
+  await view.change({name:'learnScope',value:'empty'})
+  assert.doesNotMatch(view.learning(),/Daybook is simulated|data-id="sample"/)
 })

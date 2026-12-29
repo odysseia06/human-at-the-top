@@ -230,6 +230,24 @@ dialog h2{font-size:1.18rem}
 .librow .meta{margin-top:4px}
 #customCli label{margin:0 0 13px}
 .logfilters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:25px 0}
+.learningScope{display:flex;gap:16px;align-items:end;flex-wrap:wrap}
+.learningScope label{width:min(100%,320px);grid-template-columns:minmax(0,1fr)}
+.learningScope .info{margin:0}
+.logfilters.agentFilters{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));margin:16px 0}
+.revisionPanel{margin-bottom:8px}
+.revisionPanel>.spread{padding:17px 20px 0}
+.revisionPanel .stats{margin:14px 20px 18px}
+.revisionPanel .stats dd small{display:inline}
+.revisionLinks{max-height:17rem;overflow:auto;border-top:1px solid var(--line)}
+.revisionLink{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto auto;text-align:left;gap:16px;padding:13px 20px;border:0;border-radius:0;overflow-wrap:anywhere}
+.revisionLink+.revisionLink{border-top:1px solid var(--line)}
+.revisionLink:focus-visible{outline-offset:-3px}
+.revisionLink span{font-weight:400}
+.revisionLink svg{color:var(--blue)}
+@media(max-width:640px){
+  .revisionLink{grid-template-columns:minmax(0,1fr) auto auto;gap:4px 10px}
+  .revisionLink span{grid-area:2/1/3/4}
+}
 .logfilters label{grid-template-columns:minmax(0,1fr)}
 .summaryLine{display:flex;align-items:baseline;gap:8px 22px;flex-wrap:wrap}
 .summaryLine b{color:var(--ink)}

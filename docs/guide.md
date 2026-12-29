@@ -259,7 +259,7 @@ HATT groups duplicate findings and allows up to two automatic repair rounds. Rep
 ### Notes and revisions
 
 1. On **Request & plan** or **Changes**, select a line number, optionally select the last line of a range, then choose **Add private note**. Save notes locally. **Mark version read** sets the baseline for **Compare with last read**. Approval marks that plan read. Notes retain their original excerpt after a change. Confirm any reattachment yourself.
-2. Select the notes to include in **Discuss & revise**, **Give a decision** or **Request revision**. A requested revision withdraws merge readiness, spends a repair round and requires new checks and both verdicts. Selected comments go only to the planner drafting the plan or the worker revising the patch. The local run log can retain prompts. A follow-up puts the note in a new inbox request.
+2. Select the notes to include in **Discuss & revise**, **Give a decision** or **Request revision**. Choose an optional **Revision reason** to record why you asked for the change. Leaving the choice blank takes no extra step. The reason stays local and is excluded from agent prompts. A requested revision withdraws merge readiness, spends a repair round and requires new checks and both verdicts. Selected comments go only to the planner drafting the plan or the worker revising the patch. The local run log can retain prompts. A follow-up puts the note in a new inbox request.
 
 ### Review and recovery
 
@@ -344,6 +344,10 @@ The two JSON logs leave out prompts, replies, patches and full tool output. HATT
 From a source checkout, `npm run --silent inspect` prints a JSON report on the app, projects, checks and recent errors. It opens the workspace read-only and works while HATT is running. Add `-- --request 12` for one request with its stages, checks, verdicts and sessions, `-- --log` for log entries or `-- --probe` to test the sandbox. Request reports include titles and redacted check output. The `signals` list points to evidence worth reading. It does not judge whether a patch is correct.
 
 ### Learn from results
+
+**Owner revisions in the last 7 days** counts each reviewed round you asked to revise. Two revisions of one request count as two decisions on one request. Select a row to open its activity. The project selector applies to the entire page. The technology, request and stage filters below apply only to comparisons.
+
+The summary includes decisions without a selected reason. It excludes older events without revision metadata, automatic repairs, plan edits and fresh runs. HATT uses the labels you choose, without analyzing conversations or sending labels to a model. Sample results stay separate.
 
 **Learning** compares first-pass acceptance, repairs, failed sessions, median time, owner ratings and reviewer disagreement. Open a named session to record a useful catch, false alarm, unnecessary complexity or regression.
 

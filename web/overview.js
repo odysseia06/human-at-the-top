@@ -105,6 +105,29 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(g.reviews>=3 && g.conflicts/g.reviews>=.5)return 'Frequent disagreement. Check whether the reviewer found real defects before changing assignments.'
     return 'Rate results in the run log to distinguish useful work from unnecessary changes.'
   }
+  function ownerRevisions({decisions,requests,counts,references}) {
+    const title=section('Owner revisions in the last 7 days')
+    const coverage='<small>Revisions from before tracking began are unclassified and excluded.</small>'
+    if(!decisions)return title+'<div class="panel focus"><p>No owner revisions recorded in this period.</p>'+coverage+'</div>'
+    const total=(n,unit)=>n+' '+unit+(n===1?'':'s')
+    const names=new Map(read().state.projects.map(p=>[p.id,p.name]))
+    const groups=Map.groupBy(references,r=>JSON.stringify([r.project,r.itemId]))
+    const rows=Array.from(groups.values(),refs=>{
+      const {project,itemId,time}=refs[0]
+      const reasons=Array.from(Map.groupBy(refs,r=>r.reason),([reason,list])=>
+        revisionReasons[reason]+(list.length>1?' × '+list.length:'')).join(' · ')
+      return jump(project,'item/'+itemId+'/activity',
+        `<b>${esc(names.get(project))} #${itemId}</b><span>${esc(reasons)}</span>${when(new Date(time).toISOString())}${icon('next')}`,'revisionLink')
+    }).join('')
+    const breakdown=Object.entries(counts).filter(([,c])=>c.decisions)
+      .sort((a,b)=>b[1].decisions-a[1].decisions)
+      .map(([key,c])=>`<div><dt>${revisionReasons[key]}</dt><dd>${c.decisions} <small>across ${total(c.requests,'request')}</small></dd></div>`).join('')
+    return title+`<div class="panel revisionPanel">
+      <div class="spread wrap"><strong>${total(decisions,'revision')} across ${total(requests,'request')}</strong>
+        <small>${counts.unspecified.decisions?counts.unspecified.decisions+' without a reason':'All revisions labeled'}</small></div>
+      <dl class="stats">${breakdown}</dl>
+      <div class="revisionLinks">${rows}</div></div>${coverage}`
+  }
   function learning() {
     const records=learn.groups
     const choices=(key,caption)=>select(caption,'learn-'+key,{'':'All',...Object.fromEntries([...new Set(records.map(r=>r[key]))].map(v=>[v,key==='phase'?phases[v]||v:v]))},filter[key]||'')
@@ -121,12 +144,13 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     }
     const tile=(title,data)=>`<div><dt>${title}</dt><dd>${data}</dd></div>`
     return heading('Workflow learning',nav('roles/log','Rate a run','chip','button'))+
-      `<p>Compare the same request type, technology, role and instructions. Three completed attempts make a group eligible to inform automatic selection. Your approved choices still apply.</p>
-      <div class="logfilters">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(read().state.projects.map(p=>[p.id,p.name+(p.demo?' · Sample':'')]))},scope)}
-      ${choices('stack','Technology')}${choices('kind','Request')}${choices('phase','Stage')}</div>
-      ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}
-      ${comparisons.slice(0,3).map(v=>`<p class="info">${esc(v)}</p>`).join('')}
+      `<div class="learningScope">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(read().state.projects.map(p=>[p.id,p.name+(p.demo?' · Sample':'')]))},scope)}
+      ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}</div>
+      ${ownerRevisions(learn.revisions)}
       ${section('Agent combinations',`<span class="count">${rows.length}</span>`)}
+      <p>Compare the same request type, technology, role and instructions. Three completed attempts make a group eligible to inform automatic selection. Your approved choices still apply.</p>
+      <div class="logfilters agentFilters">${choices('stack','Technology')}${choices('kind','Request')}${choices('phase','Stage')}</div>
+      ${comparisons.slice(0,3).map(v=>`<p class="info">${esc(v)}</p>`).join('')}
       <div class="panel comparison">${rows.map(g=>`<article><div class="spread wrap"><h3>${esc(g.type)} ${g.typeVersion?'v'+g.typeVersion:''} · ${esc(g.connection)} ${g.connectionVersion?'v'+g.connectionVersion:''}</h3><small>${g.runs} session${g.runs===1?'':'s'}</small></div>
       <p>${[g.stack,g.kind,phases[g.phase],g.model,g.effort,g.environment,sessionKind(g)].filter(Boolean).map(esc).join(' · ')}</p>
       <dl class="stats">${tile('Median time',time(g.seconds))}${tile('Failures',g.failed+'/'+g.runs)}
@@ -162,7 +186,9 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(page==='overview')projects=await api('portfolio')
     if(page==='learning') {
       const demo=!!read().state.projects.find(p=>p.id===scope)?.demo
-      learn={...await api('learning',{scope,demo}),demo}
+      const options={scope,demo}
+      const [results,revisions]=await Promise.all([api('learning',options),api('workflowReview',options)])
+      if(options.scope===scope)learn={...results,revisions,demo}
     }
   }
   async function update(force=false) {
