@@ -164,6 +164,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     const tile=(title,data)=>`<div><dt>${title}</dt><dd>${data}</dd></div>`
     return heading('Workflow learning',nav('roles/log','Rate a run','chip','button'))+
       `<div class="learningScope">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(names)},learn.scope)}
+      ${learn.scope?'':btn('previewWorkflowExport','Export review','book')}
       ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}</div>
       ${learn.demo?'':trials.panel(learn.trials,names)}
       ${ownerRevisions(learn.revisions,names)}
@@ -224,10 +225,23 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     const box=document.querySelector('#quotaRows')
     if(box)box.outerHTML=meters(box.classList.contains('compact'))
   }
+  async function previewExport() {
+    const note=await api('previewWorkflowExport')
+    if(note.quiet)return modal('A quiet week',
+      `<p>${esc(note.period)}</p><p>No owner revisions, imported inputs or trial activity to export. No file was created.</p>`)
+    return modal('Export workflow review',
+      `<input type="hidden" name="token" value="${esc(note.token)}">
+      <div><b>${esc(note.name)}</b><p>All real projects · Counts and verdicts only. Project names, prompts and draft text stay out.</p></div>
+      <pre tabindex="0" aria-label="Markdown preview">${esc(note.markdown)}</pre>
+      <label>Destination folder<input name="folder" placeholder="Full path to an existing notes folder" required autocomplete="off" spellcheck="false"></label>
+      <small>Choose a folder outside Git repositories and HATT data. HATT never replaces an existing note.</small>`,
+      'Save Markdown','exportWorkflowReview',true)
+  }
   function action(el) {
     const {do:op,provider}=el.dataset
     if(op.endsWith('WorkflowTrial'))return trials.action(el,learn,projectNames())
     if(op==='editCorrection'||op==='deleteCorrection'||op==='copyCorrection')return links.action(el,learn,projectNames())
+    if(op==='previewWorkflowExport')return previewExport()
     if(op==='importSessions')return sessions.open()
     if(op==='removeSessions')return sessions.remove(learn.imports[el.dataset.index])
     if(op==='toggleSample'){hideSample=!hideSample;return refresh()}

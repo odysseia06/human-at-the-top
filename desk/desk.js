@@ -21,6 +21,7 @@ import {toolsMode,toolsView} from './harness-tools.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
 import {corrections,correctionChoices,changeCorrection} from './corrections.js'
+import {WorkflowExport} from './workflow-export.js'
 import {SessionImports} from './session-import.js'
 import {workflowTrials,changeWorkflowTrial} from './workflow-trials.js'
 import {revisionReasons,workflowReview} from './workflow-review.js'
@@ -127,6 +128,7 @@ export class Desk {
     const row = this.db.prepare('SELECT data FROM desk WHERE id=1').get()
     this.state = row ? JSON.parse(row.data) : { projects: [], seq: 0 }
     this.imports=new SessionImports(this.db)
+    this.workflowExport=new WorkflowExport()
     this.log=new SpawnLog(this.db)
     this.usage=new Subscriptions(this.db,this.home)
     this.models=new ModelCatalog(this.home)
@@ -452,6 +454,8 @@ export class Desk {
       this.save()
       return
     }
+    if(action==='previewWorkflowExport')return this.workflowExport.preview(this)
+    if(action==='exportWorkflowReview')return this.workflowExport.write(this,input)
     if(action==='workflowReview')return workflowReview(this.state.projects,input)
     if(action==='usage')return this.usage.refresh(input.force===true)
     if(action==='models')return this.models.read(input.tool,input.force===true)

@@ -21,12 +21,16 @@ function shipped(project,kind,now) {
   return rows.sort((a,b)=>a.shipped-b.shipped||a.itemId-b.itemId)
 }
 
+export function collectionEnd({during,until}) {
+  return during.length===limit?during.at(-1).shipped:until
+}
+
 function current(state,trial,now) {
   const project=state.projects.find(p=>p.id===trial.target&&!p.demo)
   const during=project?shipped(project,trial.kind,now).filter(r=>
     r.itemId>=trial.next&&r.created>=trial.started&&r.shipped<trial.until).slice(0,limit):[]
   for(const row of during)row.label=trial.during.find(r=>r.itemId===row.itemId)?.label||''
-  return {...trial,during,ready:during.length===limit||now>=trial.until}
+  return {...trial,during,ready:now>=collectionEnd({during,until:trial.until})}
 }
 
 export function workflowTrials(state,input) {

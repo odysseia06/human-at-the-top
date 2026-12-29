@@ -446,7 +446,7 @@ async function action(el) {
     case 'close': return dialog.close()
     case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
     case 'editCorrection':case 'deleteCorrection':case 'copyCorrection':
-    case 'importSessions':case 'removeSessions':
+    case 'previewWorkflowExport':case 'importSessions':case 'removeSessions':
     case 'toggleSample': case 'refreshLimits': case 'reading':return globalView.action(el)
     case 'retryReview': {
       const {token}=i.reviewRetryView
@@ -574,6 +574,10 @@ async function submit(form) {
       await api(op,{scope,groupId,version:version?Number(version):undefined,requirement,kind,refs})
       break
     }
+    case 'exportWorkflowReview':
+      result=await api(op,{token:values.token,folder:values.folder})
+      dialog.close()
+      return notice(result.created?'Workflow review saved.':'This review is already saved. Your notes are unchanged.')
     case 'sessionPick':return globalView.previewSessions(form)
     case 'sessionImport':await api(op,{token:values.token});break
     case 'sessionRemove':await api(op,{...values,inputs:Number(values.inputs)});break
@@ -652,7 +656,7 @@ document.addEventListener('click',e=>{
   if(e.target.closest('a') || (e.target.closest('main') && !e.target.closest('[data-do=menu]'))) app.classList.remove('expanded')
 })
 dialog.addEventListener('close',()=>{
-  if(!dialog.open&&dialog.querySelector('#sessionPick'))dialog.replaceChildren()
+  if(!dialog.open&&dialog.querySelector('#sessionPick, #exportWorkflowReview'))dialog.replaceChildren()
 })
 document.addEventListener('submit',e=>{e.preventDefault();guard(()=>submit(e.target),e.submitter)})
 document.addEventListener('input',e=>{

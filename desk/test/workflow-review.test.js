@@ -111,15 +111,17 @@ test('Learning shows reason counts and links once to each affected request, inde
 test('Learning shows empty coverage, marks sample results and resets them on project change',async ()=>{
   const view=learningView([{...project('sample',item(1,decision('a','unspecified'))),demo:true},project('empty')])
   await view.load('learning')
+  assert.match(view.learning(),/Export review/)
   assert.match(view.learning(),/No owner revisions recorded in this period/)
   assert.match(view.learning(),/unclassified/)
   await view.change({name:'learnScope',value:'sample'})
+  assert.doesNotMatch(view.learning(),/Export review/)
   assert.match(view.learning(),/Daybook is simulated/)
   assert.match(view.learning(),/1 revision across 1 request\b/)
   assert.match(view.learning(),/1 without a reason/)
   assert.match(view.learning(),/data-id="sample" data-route="item\/1\/activity"/)
   await view.change({name:'learnScope',value:'empty'})
-  assert.doesNotMatch(view.learning(),/Daybook is simulated|data-id="sample"/)
+  assert.doesNotMatch(view.learning(),/Export review|Daybook is simulated|data-id="sample"/)
 })
 
 test('a failed scope change never displays sample counts under the real-project selection',async ()=>{

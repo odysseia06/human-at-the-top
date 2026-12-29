@@ -45,10 +45,11 @@ export class SessionImports {
       origin TEXT NOT NULL, metered INTEGER NOT NULL, PRIMARY KEY(provider,event));
       CREATE INDEX IF NOT EXISTS imported_session ON imported_inputs(provider,session)`)
   }
-  list() {
+  list(first='0000-01-01',last='9999-12-31') {
     return this.db.prepare(`SELECT provider, origin, count(*) AS inputs, count(DISTINCT session) AS sessions,
       count(DISTINCT CASE WHEN metered THEN session END) AS metered, min(day) AS first, max(day) AS last
-      FROM imported_inputs GROUP BY provider,origin ORDER BY provider,origin`).all().map(row=>({...row}))
+      FROM imported_inputs WHERE day BETWEEN ? AND ?
+      GROUP BY provider,origin ORDER BY provider,origin`).all(first,last).map(row=>({...row}))
   }
   preview(summary) {
     validate(summary)

@@ -17,8 +17,7 @@ export function revisionRefs(project,item,from,until) {
 
 // Each reviewed round belongs to one request. Only explicit owner events count,
 // even when a later run replaces the patch or the request has already shipped.
-export function workflowReview(projects,{scope,demo=false}={},nowMs=Date.now()) {
-  const from=nowMs-7*86400000
+export function workflowReview(projects,{scope,demo=false}={},nowMs=Date.now(),from=nowMs-7*86400000) {
   const counts=Object.fromEntries(revisionReasons.map(reason=>[reason,{decisions:0,requests:0}]))
   const references=[]
   let requests=0

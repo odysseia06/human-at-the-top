@@ -233,6 +233,7 @@ dialog h2{font-size:1.18rem}
 .learningScope{display:flex;gap:16px;align-items:end;flex-wrap:wrap}
 .learningScope label{width:min(100%,320px);grid-template-columns:minmax(0,1fr)}
 .learningScope .info{margin:0}
+#exportWorkflowReview pre{margin:0;max-height:42vh}
 .logfilters.agentFilters{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));margin:16px 0}
 .trialCard{margin:10px 0;padding:16px 20px;overflow-wrap:anywhere}
 .trialCard>small{display:block;margin-top:5px}

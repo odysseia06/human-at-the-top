@@ -375,6 +375,14 @@ Open a request number to check the activity. In **Review trial**, mark each requ
 
 Choose **Save progress only** to return later. **Tried**, **Kept**, **Dropped** or **Dismissed** closes the trial and saves the comparison, even before the limit. HATT never chooses a verdict or updates an agent. Editing or removing the original links leaves trial records intact. Expand a completed trial to review the evidence or **Remove record** to delete that saved copy.
 
+### Export a workflow review
+
+In **Learning → All real projects**, choose **Export review**. Inspect the Markdown, enter the full path of an existing notes folder outside Git repositories, connected projects and HATT data, then choose **Save Markdown**. Nothing runs on a schedule. A quiet week offers no file.
+
+The review covers today so far and the previous six UTC dates, matching the date precision of imported sessions. This can differ from the rolling seven days on the Learning page. A recurring correction needs linked revisions on at least two distinct requests in the period. The review separates imported inputs by source. It includes trials that started, collected a request, finished collecting or received a verdict in that period. It omits project names, paths, identifiers, messages and draft text.
+
+The preview expires after ten minutes, when another preview opens or if the summary changes. HATT writes `YYYY-MM-DD HATT Workflow Review.md`. Repeating the same export leaves the file and **Your verdict** intact. If the summary differs, move the earlier snapshot or choose another folder to save a new one. Editing the note never changes a trial in HATT.
+
 ### Import local sessions
 
 In **Learning**, choose **All real projects** and **Import sessions**. Select individual JSONL session logs, usually under `~/.claude/projects` or `~/.codex/sessions`. Choose **Known HATT runs** separately for logs from HATT agents. The app never scans either folder for imports. A batch can contain up to 100 files, 256 MB and 8,000 input turns.
