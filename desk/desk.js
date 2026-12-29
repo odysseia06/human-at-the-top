@@ -20,6 +20,7 @@ import {harnesses} from './harnesses.js'
 import {toolsMode,toolsView} from './harness-tools.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
+import {revisionReasons,workflowReview} from './workflow-review.js'
 import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
 import {shipmentCoverage} from './shipment.js'
@@ -427,6 +428,7 @@ export class Desk {
     if(action==='portfolio')return portfolio(this)
     if(action==='vaultProjects')return vaultProjects()
     if(action==='learning')return learning(this,input)
+    if(action==='workflowReview')return workflowReview(this.state.projects,input)
     if(action==='usage')return this.usage.refresh(input.force===true)
     if(action==='models')return this.models.read(input.tool,input.force===true)
     if(action==='sandboxProbe')return probeIsolation()
@@ -606,7 +608,7 @@ export class Desk {
         requireThat(round && r.head===input.head && round.head===input.head && decision?.canResolveReview &&
           (!input.key || input.key===decision.key),'This review changed or the repair limit was reached. Start a fresh run.')
         const {revisionReason:reason='unspecified'}=input
-        requireThat(['unspecified','missed','regression','explore','scope','mixed'].includes(reason),'Unknown revision reason.')
+        requireThat(revisionReasons.includes(reason),'Unknown revision reason.')
         const selected=input.selection?.annotationIds?.length
           ? selectedAnnotations(p,item,{...input.selection,target:'diff'}) : null
         const guidance=string(input.guidance||'',5000,!!selected)

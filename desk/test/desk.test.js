@@ -1589,6 +1589,12 @@ test('routing learns only from comparable measured real work within approved opt
   assert.equal(result.length,1)
   assert.equal(result[0].accepted,3)
   assert.equal(result[0].complexity,1)
+  w.item.events.push({role:'owner',time:new Date(Date.now()-1000).toISOString(),text:'private guidance',
+    revision:{roundId:'review',workerId:third.id,reason:'regression'}})
+  const summary=await w.call('workflowReview',{scope:w.p.id})
+  assert.equal(summary.counts.regression.decisions,1)
+  assert.doesNotMatch(JSON.stringify(summary),/private/)
+  assert.deepEqual(hints(w.desk,w.p,w.item,config),result)
   assert.ok(!JSON.stringify(result).includes('private'))
   assert.deepEqual(hints(w.desk,w.p,w.item,{...config,learn:false}),[])
   assert.deepEqual(hints(w.desk,{...w.p,demo:true},w.item,config),[])
