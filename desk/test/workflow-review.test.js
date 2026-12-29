@@ -75,6 +75,7 @@ function learningView(projects,beforeReview=()=>{},imports=[]) {
   const api=async (action,options)=>{
     if(action==='learning')return {groups:[],pairs:[],total:0}
     if(action==='importedSessions')return imports
+    if(action==='workflowTrials')return {history:[],active:null,busy:false}
     if(action==='corrections')return corrections({projects},options)
     assert.equal(action,'workflowReview')
     await beforeReview(options)
@@ -171,11 +172,11 @@ test('Learning distinguishes projects with identical names and request numbers w
 test('Learning expires a quiet week when the oldest included decision leaves the window',async ()=>{
   const view=learningView(examples())
   await view.load('learning')
-  assert.equal(view.revisionsExpired(now),false)
-  assert.equal(view.revisionsExpired(now+1),true)
+  assert.equal(view.learningExpired(now),false)
+  assert.equal(view.learningExpired(now+1),true)
   const empty=learningView([])
   await empty.load('learning')
-  assert.equal(empty.revisionsExpired(now+1),false)
+  assert.equal(empty.learningExpired(now+1),false)
 })
 
 test('imported coverage stays separate from the week, project filters, comparisons and the sample',async ()=>{

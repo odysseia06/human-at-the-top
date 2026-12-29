@@ -1,6 +1,7 @@
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {createAgents} from './roster.js'
+import {trialInput} from './workflow-trials.js'
 import {filterCorrections} from './corrections.js'
 import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
@@ -401,7 +402,7 @@ async function poll() {
     !(page==='roles' && (param==='defaults' || $('#rating')))) {
     try {
       const next=await api('view')
-      if(state.seq!==next.seq || (page==='learning' && globalView.revisionsExpired())) return await refresh()
+      if(state.seq!==next.seq || (page==='learning' && globalView.learningExpired())) return await refresh()
       if(['board','usage','overview'].includes(page))await updateUsage()
     } catch(e) { notice(e.message,true) }
   }
@@ -443,6 +444,7 @@ async function action(el) {
       }
       return action({dataset:{do:'new'}})
     case 'close': return dialog.close()
+    case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
     case 'editCorrection':case 'deleteCorrection':case 'copyCorrection':
     case 'importSessions':case 'removeSessions':
     case 'toggleSample': case 'refreshLimits': case 'reading':return globalView.action(el)
@@ -564,6 +566,8 @@ async function submit(form) {
   if(op.startsWith('annotation'))return annotations.submit(form)
   switch(op) {
     case 'policy':case 'record':case 'removeRecord':case 'dispatch':case 'rating':return roster.submit(form)
+    case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
+      await api(op,trialInput(data));break
     case 'saveCorrection':case 'removeCorrection': {
       const {scope,groupId,version,requirement,kind}=values
       const refs=data.getAll('evidence').map(value=>JSON.parse(value))

@@ -234,6 +234,17 @@ dialog h2{font-size:1.18rem}
 .learningScope label{width:min(100%,320px);grid-template-columns:minmax(0,1fr)}
 .learningScope .info{margin:0}
 .logfilters.agentFilters{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));margin:16px 0}
+.trialCard{margin:10px 0;padding:16px 20px;overflow-wrap:anywhere}
+.trialCard>small{display:block;margin-top:5px}
+.trialDraft{white-space:pre-wrap;background:var(--soft);border-radius:9px;padding:12px 16px}
+.trialCard .trialDraft{margin:14px 0}
+.trialCounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.trialCard .trialCounts{padding-bottom:16px;margin-bottom:14px;border-bottom:1px solid var(--line)}
+.trialCounts p{margin:3px 0 8px}
+.trialLabels legend{padding:0;font-size:1rem;font-weight:620}
+.trialLabels label{margin-top:10px;min-width:0}
+.trialLabels p{margin-top:12px}
+@media(max-width:600px){.trialCard{padding:14px}.trialCounts{gap:12px}}
 .correctionList{margin-top:12px}
 .correctionList article{padding:16px 20px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .correctionList article:first-child{border-top:0}

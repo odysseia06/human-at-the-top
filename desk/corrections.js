@@ -15,7 +15,7 @@ function candidates(state,{scope,demo},titles=false) {
     for(const item of p.items) {
       for(const {project,itemId,roundId,reason,time} of revisionRefs(p,item,-Infinity,until)) {
         if(!['missed','regression','mixed'].includes(reason))continue
-        const ref={project,itemId,roundId,reason,time}
+        const ref={project,itemId,roundId,reason,time,kind:item.kind}
         if(titles)ref.title=item.title
         index.set(key(ref),ref)
       }
@@ -41,7 +41,11 @@ export function corrections(state,input) {
     const refs=group.refs.map(r=>index.get(key(r))).filter(Boolean)
     const requests=new Set(refs.map(r=>JSON.stringify([r.project,r.itemId]))).size
     const missing=group.refs.length-refs.length
-    groups.push({...group,refs,requests,missing,draft:requests>=2&&!missing?draft(group):null})
+    const targets=[]
+    for(const {project,kind} of refs) {
+      if(kind&&!targets.some(t=>t.project===project&&t.kind===kind))targets.push({project,kind})
+    }
+    groups.push({...group,refs,requests,missing,targets,draft:requests>=2&&!missing?draft(group):null})
   }
   return {available:index.size,groups}
 }

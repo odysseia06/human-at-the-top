@@ -365,6 +365,16 @@ Open an evidence link to review the original request activity. **Edit links** ch
 
 **Copy draft** copies your wording with one verification step. HATT stores the links and expected behavior locally. It does not analyze conversations, call a model, edit instructions, change agent selection or send the draft to agents.
 
+### Try a workflow change
+
+Apply a draft yourself, then choose **Start trial** on its card in **Recurring corrections**. Choose a project and request type from the linked examples. HATT tracks one trial at a time. It saves a local copy of the draft and the comparison. Copying the draft alone starts nothing.
+
+**Workflow trials** compares the last three shipped requests of that type in that project with up to three new requests created and shipped after the trial starts. Collection stops after seven days or three new shipments, whichever comes first. A request counts once, at its final slice merge. Previously opened work, partial merges, Daybook and imports stay out of the new sample. A draft with links across projects is visible under **All real projects**.
+
+Open a request number to check the activity. In **Review trial**, mark each request **Affected** if the same correction came up or **Unaffected** if it did not. Linked examples in the earlier sample start as affected. Other requests start **Unlabeled**, even if the revision reason matches. The counts include every comparable request and show how many still lack a label. Missing labels or an empty week cannot establish an improvement.
+
+Choose **Save progress only** to return later. **Tried**, **Kept**, **Dropped** or **Dismissed** closes the trial and saves the comparison, even before the limit. HATT never chooses a verdict or updates an agent. Editing or removing the original links leaves trial records intact. Expand a completed trial to review the evidence or **Remove record** to delete that saved copy.
+
 ### Import local sessions
 
 In **Learning**, choose **All real projects** and **Import sessions**. Select individual JSONL session logs, usually under `~/.claude/projects` or `~/.codex/sessions`. Choose **Known HATT runs** separately for logs from HATT agents. The app never scans either folder for imports. A batch can contain up to 100 files, 256 MB and 8,000 input turns.

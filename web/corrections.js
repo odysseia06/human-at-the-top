@@ -13,7 +13,7 @@ export function createCorrections({api,btn,esc,modal,notice,section,select,jump,
         `${esc(names.get(project))} #${itemId} · ${esc(label)}`,'small')
     }).join('')
   }
-  function panel({groups,available},names,scope) {
+  function panel({groups,available},names,scope,busy) {
     const title=section('Recurring corrections',available?btn('editCorrection','Link revisions','add','small'):'')
     const help=scope?'Links spanning projects appear under All real projects.':'Include revisions from any date. Only you can apply a draft.'
     if(!groups.length)return title+`<p>Link the same requirement across two requests to draft an instruction or check.
@@ -25,7 +25,8 @@ export function createCorrections({api,btn,esc,modal,notice,section,select,jump,
           <div class="actions">${btn('editCorrection','Edit links','edit','small plain',data)}${btn('deleteCorrection','Remove','','small plain',data)}</div></div>
         <div class="correctionRefs">${evidence(g.refs,names)}</div>
         ${g.draft?`<div class="correctionDraft">
-          <div class="spread wrap"><b>Draft ${kinds[g.kind].toLowerCase()}</b>${btn('copyCorrection','Copy draft','','small',data)}</div>
+          <div class="spread wrap"><b>Draft ${kinds[g.kind].toLowerCase()}</b><div class="actions">${btn('copyCorrection','Copy draft','','small',data)}
+            ${!busy&&g.targets.length?btn('startWorkflowTrial','Start trial','','small',data):''}</div></div>
           <div class="draftText">${esc(g.draft)}</div></div>`:
           `<div>${esc(g.requirement)}</div><small>${g.missing?count(g.missing,'revision')+' unavailable. Update the links to review a draft.':
             'Link a second request about this requirement to see a draft.'}</small>`}
@@ -53,7 +54,7 @@ export function createCorrections({api,btn,esc,modal,notice,section,select,jump,
       return
     }
     if(op==='deleteCorrection')return modal('Remove these links?',controls(group,scope)+
-      `<p>${esc(group.requirement)}</p><p>This removes the local group and its draft. The original revision history stays in place.</p>`,
+      `<p>${esc(group.requirement)}</p><p>This removes the local group and its draft. Original revisions and saved trials stay in place.</p>`,
       'Remove','removeCorrection')
     const choices=await api('correctionChoices',{scope})
     if(el.isConnected===false)return

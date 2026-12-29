@@ -22,6 +22,7 @@ import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
 import {corrections,correctionChoices,changeCorrection} from './corrections.js'
 import {SessionImports} from './session-import.js'
+import {workflowTrials,changeWorkflowTrial} from './workflow-trials.js'
 import {revisionReasons,workflowReview} from './workflow-review.js'
 import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
@@ -442,6 +443,12 @@ export class Desk {
     if(action==='correctionChoices')return correctionChoices(this.state,input)
     if(action==='saveCorrection'||action==='removeCorrection'){
       changeCorrection(this.state,input)
+      this.save()
+      return
+    }
+    if(action==='workflowTrials')return workflowTrials(this.state,input)
+    if(['startWorkflowTrial','reviewWorkflowTrial','removeWorkflowTrial'].includes(action)){
+      changeWorkflowTrial(this.state,input)
       this.save()
       return
     }
