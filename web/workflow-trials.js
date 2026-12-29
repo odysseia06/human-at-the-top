@@ -14,12 +14,16 @@ export function createWorkflowTrials({btn,esc,modal,section,select,jump}) {
   const target=(trial,names)=>esc(names.get(trial.target))+' · '+esc(trial.kind)
   const draft=text=>`<div class="trialDraft">${esc(text)}</div>`
   function sample(title,rows,project) {
+    const heading=`<b>${title}</b>`
+    if(!rows.length)return `<div>${heading}<p>No comparable requests.</p></div>`
     const missing=rows.filter(r=>!r.label).length
     const affected=rows.filter(r=>r.label==='affected').length
-    return `<div><b>${title}</b>
-      ${rows.length?`<p>${affected} of ${rows.length} affected · ${missing} unlabeled</p>
-        <div class="correctionRefs">${rows.map(r=>jump(project,'item/'+r.itemId+'/activity',
-          '#'+r.itemId+' · '+labels[r.label],'small')).join('')}</div>`:'<p>No comparable requests.</p>'}</div>`
+    const summary=missing===rows.length?
+      (missing===1?'1 request · unlabeled':missing+' requests · all unlabeled'):
+      `${affected} of ${rows.length} affected · ${missing} unlabeled`
+    return `<div>${heading}<p>${summary}</p>
+      <div class="correctionRefs">${rows.map(r=>jump(project,'item/'+r.itemId+'/activity',
+        '#'+r.itemId+' · '+labels[r.label],'small')).join('')}</div></div>`
   }
   function comparison(trial) {
     return draft(trial.draft)+`<div class="trialCounts">
