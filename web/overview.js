@@ -105,12 +105,15 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(g.reviews>=3 && g.conflicts/g.reviews>=.5)return 'Frequent disagreement. Check whether the reviewer found real defects before changing assignments.'
     return 'Rate results in the run log to distinguish useful work from unnecessary changes.'
   }
-  function ownerRevisions({decisions,requests,counts,references}) {
+  function revisionsExpired(now=Date.now()) {
+    const review=learn?.revisions,oldest=review?.references.at(-1)
+    return !!oldest && oldest.time+(review.until-review.from)<now
+  }
+  function ownerRevisions({decisions,requests,counts,references},names) {
     const title=section('Owner revisions in the last 7 days')
     const coverage='<small>Revisions from before tracking began are unclassified and excluded.</small>'
     if(!decisions)return title+'<div class="panel focus"><p>No owner revisions recorded in this period.</p>'+coverage+'</div>'
     const total=(n,unit)=>n+' '+unit+(n===1?'':'s')
-    const names=new Map(read().state.projects.map(p=>[p.id,p.name]))
     const groups=Map.groupBy(references,r=>JSON.stringify([r.project,r.itemId]))
     const rows=Array.from(groups.values(),refs=>{
       const {project,itemId,time}=refs[0]
@@ -129,6 +132,10 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
       <div class="revisionLinks">${rows}</div></div>${coverage}`
   }
   function learning() {
+    const names=new Map()
+    for(const group of Map.groupBy(read().state.projects,p=>p.name).values()) {
+      group.forEach((p,i)=>names.set(p.id,p.name+(group.length>1?' ('+(i+1)+')':'')+(p.demo?' · Sample':'')))
+    }
     const records=learn.groups
     const choices=(key,caption)=>select(caption,'learn-'+key,{'':'All',...Object.fromEntries([...new Set(records.map(r=>r[key]))].map(v=>[v,key==='phase'?phases[v]||v:v]))},filter[key]||'')
     const rows=records.filter(g=>Object.entries(filter).every(([k,v])=>!v||g[k]===v))
@@ -144,9 +151,9 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     }
     const tile=(title,data)=>`<div><dt>${title}</dt><dd>${data}</dd></div>`
     return heading('Workflow learning',nav('roles/log','Rate a run','chip','button'))+
-      `<div class="learningScope">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(read().state.projects.map(p=>[p.id,p.name+(p.demo?' · Sample':'')]))},scope)}
+      `<div class="learningScope">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(names)},learn.scope)}
       ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}</div>
-      ${ownerRevisions(learn.revisions)}
+      ${ownerRevisions(learn.revisions,names)}
       ${section('Agent combinations',`<span class="count">${rows.length}</span>`)}
       <p>Compare the same request type, technology, role and instructions. Three completed attempts make a group eligible to inform automatic selection. Your approved choices still apply.</p>
       <div class="logfilters agentFilters">${choices('stack','Technology')}${choices('kind','Request')}${choices('phase','Stage')}</div>
@@ -188,7 +195,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
       const demo=!!read().state.projects.find(p=>p.id===scope)?.demo
       const options={scope,demo}
       const [results,revisions]=await Promise.all([api('learning',options),api('workflowReview',options)])
-      if(options.scope===scope)learn={...results,revisions,demo}
+      if(options.scope===scope)learn={...results,revisions,demo,scope}
     }
   }
   async function update(force=false) {
@@ -216,9 +223,22 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     await api('reading',{provider:values.provider,entries})
     notice('Account reading saved')
   }
+  async function switchScope(el) {
+    // Keep the control paired with the displayed results until both queries succeed.
+    const next=el.value,previous=learn?.scope||'',previousFilter=filter
+    el.value=previous
+    el.disabled=true
+    scope=next
+    filter={}
+    try { await refresh() }
+    catch(error) {
+      if(scope===next){scope=previous;filter=previousFilter}
+      throw error
+    } finally { el.disabled=false }
+  }
   function change(el) {
-    if(el.name==='learnScope'){scope=el.value;filter={};return refresh()}
+    if(el.name==='learnScope')return switchScope(el)
     if(el.name?.startsWith('learn-')){filter[el.name.slice(6)]=el.value;return refresh()}
   }
-  return {load,overview,usage,learning,rounds,action,change,saveReading,update}
+  return {load,overview,usage,learning,revisionsExpired,rounds,action,change,saveReading,update}
 }

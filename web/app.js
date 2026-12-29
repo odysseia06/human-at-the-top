@@ -399,7 +399,7 @@ async function poll() {
     !(page==='roles' && (param==='defaults' || $('#rating')))) {
     try {
       const next=await api('view')
-      if(state.seq!==next.seq) return await refresh()
+      if(state.seq!==next.seq || (page==='learning' && globalView.revisionsExpired())) return await refresh()
       if(['board','usage','overview'].includes(page))await updateUsage()
     } catch(e) { notice(e.message,true) }
   }

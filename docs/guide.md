@@ -259,7 +259,9 @@ HATT groups duplicate findings and allows up to two automatic repair rounds. Rep
 ### Notes and revisions
 
 1. On **Request & plan** or **Changes**, select a line number, optionally select the last line of a range, then choose **Add private note**. Save notes locally. **Mark version read** sets the baseline for **Compare with last read**. Approval marks that plan read. Notes retain their original excerpt after a change. Confirm any reattachment yourself.
-2. Select the notes to include in **Discuss & revise**, **Give a decision** or **Request revision**. Choose an optional **Revision reason** to record why you asked for the change. Leaving the choice blank takes no extra step. The reason stays local and is excluded from agent prompts. A requested revision withdraws merge readiness, spends a repair round and requires new checks and both verdicts. Selected comments go only to the planner drafting the plan or the worker revising the patch. The local run log can retain prompts. A follow-up puts the note in a new inbox request.
+2. Select the notes to include in **Discuss & revise**, **Give a decision** or **Request revision**. You can choose a **Revision reason** for Learning. The reason stays local and is excluded from agent prompts. A requested revision withdraws merge readiness, spends a repair round and requires new checks and both verdicts. Selected comments go only to the planner drafting the plan or the worker revising the patch. The local run log can retain prompts. A follow-up puts the note in a new inbox request.
+
+HATT checks the target branch, target commit and reviewed checkout before accepting a revision and again when it starts. If they change while the revision waits in the queue, the decision still counts once. Inspect the checkout and start a fresh run.
 
 ### Review and recovery
 

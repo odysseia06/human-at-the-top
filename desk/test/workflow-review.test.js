@@ -70,16 +70,18 @@ test('never reads discussion or returns guidance, notes or unrecognized reason t
   assert.doesNotMatch(JSON.stringify(result),/private/)
 })
 
-function learningView(projects) {
+function learningView(projects,beforeReview=()=>{}) {
   const api=async (action,options)=>{
     if(action==='learning')return {groups:[],pairs:[],total:0}
     assert.equal(action,'workflowReview')
+    await beforeReview(options)
     return workflowReview(projects,options,now)
   }
   const view=createOverview({
-    api,read:()=>({state:{projects:projects.map(p=>({...p,name:p.id}))}}),
+    api,read:()=>({state:{projects:projects.map(p=>({name:p.id,...p}))}}),
     refresh:()=>view.load('learning'),heading:text=>text,nav:()=>'',
-    section:(text,extra='')=>text+extra,select:label=>label,empty:text=>text,
+    section:(text,extra='')=>text+extra,empty:text=>text,
+    select:(label,key,options,value)=>label+' '+options[value],
     esc:String,when:time=>new Date(Date.parse(time)).toISOString()
   })
   return view
@@ -114,4 +116,61 @@ test('Learning shows empty coverage, marks sample results and resets them on pro
   assert.match(view.learning(),/data-id="sample" data-route="item\/1\/activity"/)
   await view.change({name:'learnScope',value:'empty'})
   assert.doesNotMatch(view.learning(),/Daybook is simulated|data-id="sample"/)
+})
+
+test('a failed scope change never displays sample counts under the real-project selection',async ()=>{
+  const sample={...project('sample',item(1,decision('a','mixed'))),demo:true}
+  const view=learningView([sample,...examples()],({scope})=>{
+    if(!scope)throw Error('No response')
+  })
+  await view.change({name:'learnScope',value:'sample'})
+  const control={name:'learnScope',value:''}
+  const changing=view.change(control)
+  assert.equal(control.value,'sample')
+  await assert.rejects(changing,/No response/)
+  assert.equal(control.disabled,false)
+  assert.equal(control.value,'sample')
+  assert.match(view.learning(),/Projects sample · Sample/)
+  assert.doesNotMatch(view.learning(),/All real projects/)
+  await view.change({name:'learnScope',value:'alpha'})
+  assert.match(view.learning(),/Projects alpha/)
+  assert.doesNotMatch(view.learning(),/Daybook is simulated/)
+})
+
+test('a late response cannot replace a more recent project selection',async ()=>{
+  const pending=Promise.withResolvers()
+  const view=learningView([...examples(),project('beta')],({scope})=>scope==='alpha'?pending.promise:null)
+  await view.load('learning')
+  const old=view.change({name:'learnScope',value:'alpha'})
+  await view.change({name:'learnScope',value:'beta'})
+  pending.resolve()
+  await old
+  assert.match(view.learning(),/Projects beta/)
+  assert.doesNotMatch(view.learning(),/data-id="alpha"/)
+})
+
+test('Learning distinguishes projects with identical names and request numbers without showing paths',async ()=>{
+  const projects=['alpha','beta'].map(id=>({
+    ...project(id,item(1,decision('r','scope'))),name:'Calendar',path:'private/'+id
+  }))
+  const view=learningView(projects)
+  await view.load('learning')
+  const links=[...view.learning().matchAll(/<b>(Calendar[^<]+)<\/b>/g)].map(m=>m[1])
+  assert.equal(new Set(links).size,2)
+  for(const [i,p] of projects.entries()){
+    await view.change({name:'learnScope',value:p.id})
+    const html=view.learning()
+    assert.ok(html.includes('Projects '+links[i].split(' #')[0]))
+    assert.doesNotMatch(html,/private/)
+  }
+})
+
+test('Learning expires a quiet week when the oldest included decision leaves the window',async ()=>{
+  const view=learningView(examples())
+  await view.load('learning')
+  assert.equal(view.revisionsExpired(now),false)
+  assert.equal(view.revisionsExpired(now+1),true)
+  const empty=learningView([])
+  await empty.load('learning')
+  assert.equal(empty.revisionsExpired(now+1),false)
 })

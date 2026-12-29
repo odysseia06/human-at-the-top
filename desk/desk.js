@@ -6,7 +6,7 @@ import { checkout, changes, requireThat, revision, string, executable, git } fro
 import { defaults, invoke, object, plan, prompts, settings } from './agents.js'
 import { History, commits, pullRequest } from './history.js'
 import { examples, samplePlan, setupSample } from './sample.js'
-import { event, interruptedRepair, merge, now, runSlice } from './workflow.js'
+import { event, interruptedRepair, merge, now, runSlice, verifyRevision } from './workflow.js'
 import { createLibrary, entry, freeze, migrate, updateLibrary } from './roster.js'
 import { SpawnLog } from './log.js'
 import { turkishNames } from '../web/names.js'
@@ -613,6 +613,8 @@ export class Desk {
           ? selectedAnnotations(p,item,{...input.selection,target:'diff'}) : null
         const guidance=string(input.guidance||'',5000,!!selected)
         this.checkRun(p,item.config)
+        await verifyRevision(p,r,input.head)
+        round.ownerDecision=guidance || 'Revision requested with selected owner notes.'
         item.revisionNotes=selected?.text||''
         if(selected)recordAnnotationUse(selected.notes,'revision',r.head)
         Object.assign(item,{status:'queued',stage:'',guidance,error:'',resume:{head:r.head,guidance}})

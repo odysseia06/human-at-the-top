@@ -1689,6 +1689,48 @@ test('ready patch revision validates the reason, records one decision and keeps 
   assert.equal(w.item.status,'ready',w.item.error)
   assert.deepEqual(decisions(),expected)
 })
+test('stale target and changed worker checkout cannot record an owner revision',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const {dir,head}=w.item.run
+  const input={head,guidance:'Show the date.',revisionReason:'scope'}
+  const before=w.item.events.length
+  const file=path.join(dir,'daybook.mjs')
+  const original=readFileSync(file)
+  appendFileSync(file,'// unreviewed edit\n')
+  await assert.rejects(w.call('resolveReview',input),/working copy changed/i)
+  writeFileSync(file,original)
+  await git(w.p.path,['switch','-c','unrelated'])
+  await assert.rejects(w.call('resolveReview',input),/target or reviewed commit changed/i)
+  await git(w.p.path,['switch','main'])
+  appendFileSync(path.join(w.p.path,'daybook.mjs'),'// new work\n')
+  await commit(w.p.path,'Advance target',true)
+  await assert.rejects(w.call('resolveReview',input),/target or reviewed commit changed/i)
+  assert.equal(w.item.events.length,before)
+  assert.equal(w.item.status,'ready')
+  assert.equal(w.item.run.rounds[0].ownerDecision,undefined)
+})
+test('a checkout change while queued blocks revision without reopening the same decision',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const {dir,head}=w.item.run
+  const input={head,guidance:'Keep the daily total.',revisionReason:'missed'}
+  await w.call('resolveReview',input)
+  const file=path.join(dir,'daybook.mjs')
+  const original=readFileSync(file)
+  appendFileSync(file,'// changed while paused\n')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/working copy changed/i)
+  writeFileSync(file,original)
+  const decision=w.desk.view(w.p.id).project.items[0].decision
+  assert.equal(decision.canResolveReview,false)
+  await assert.rejects(w.call('resolveReview',{...input,revisionReason:'scope',key:decision.key}),/review changed/i)
+  assert.deepEqual(w.item.events.filter(e=>e.revision).map(e=>e.revision.reason),['missed'])
+  assert.equal(w.item.run.round,0)
+})
 test('revision of a legacy round without an ID still queues without inventing evidence',async t=>{
   const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
   await w.edit();await w.approve();await settled(w.desk)

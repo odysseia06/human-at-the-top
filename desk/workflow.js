@@ -47,6 +47,13 @@ async function verify(dir, head) {
     'The working copy changed. Discard this approval and start a fresh run.')
 }
 
+// Validate at submission and again after any wait in the queue.
+export async function verifyRevision(p,task,head) {
+  requireThat(task.head===head && task.base===await revision(p.path) && task.branch===await branch(p.path),
+    'Target or reviewed commit changed. Start a fresh run.')
+  await verify(task.dir,head)
+}
+
 // A check only counts against the patch when the command ran and returned its
 // own exit code. Otherwise report why there is no result.
 async function checkProblem(error,docker,timedOut,seconds,probe) {
@@ -126,17 +133,17 @@ export async function runSlice(desk, p, item, signal) {
   const advice=item.retryAdvice
   delete item.retryAdvice
   delete item.resume
-  const base = retry?item.run.base:await revision(p.path)
+  const base = resume || retry ? item.run.base : await revision(p.path)
   const id = (resume || retry) && item.run.id || randomUUID()
   const dir = resume || retry ? item.run.dir : path.join(desk.home, 'runs', id)
   const task = resume || retry ? item.run : {id,dir,base,branch:await branch(p.path),head:base,round:0,
     checks:[],reviews:[],rounds:[],reviewRounds:[],approvedSettings:item.approvedProjectSettings || reviewSettings(p)}
   if(resume){
-    requireThat(task.base===base && task.branch===await branch(p.path) && task.head===resume.head,'Target or reviewed commit changed. Start a fresh run.')
-    await verify(dir,task.head)
+    await verifyRevision(p,task,resume.head)
     if(task.selection)Object.assign(config,structuredClone(task.selection.picks))
     task.round++
-    task.rounds.at(-1).ownerDecision=resume.guidance || 'Revision requested with selected owner notes.'
+    // Older desks stored this only after the worker resumed.
+    task.rounds.at(-1).ownerDecision ??= resume.guidance || 'Revision requested with selected owner notes.'
   }
   task.id ??= id
   task.reviewRounds ??= []
