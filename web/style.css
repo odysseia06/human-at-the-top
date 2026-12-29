@@ -234,6 +234,13 @@ dialog h2{font-size:1.18rem}
 .learningScope label{width:min(100%,320px);grid-template-columns:minmax(0,1fr)}
 .learningScope .info{margin:0}
 .logfilters.agentFilters{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));margin:16px 0}
+.importRows{margin-top:12px}
+.importRows>div{padding:14px 20px}
+.importRows>div+div{border-top:1px solid var(--line)}
+.importRows .spread>div{flex:1 1 185px}
+.importRows small{display:block}
+#sessionPick label{min-width:0}
+#sessionPick input{max-width:100%;min-width:0}
 .revisionPanel{margin-bottom:8px}
 .revisionPanel>.spread{padding:17px 20px 0}
 .revisionPanel .stats{margin:14px 20px 18px}

@@ -95,6 +95,7 @@ const witness=createWitness({esc,api,isCurrent:id=>location.hash.split('/')[0]==
 function shell(body) {
   const selected=page==='item'?'chat':page==='brief'?'catch':page
   const all=['overview','learning','usage'].includes(page)||(['board','routes','time'].includes(page)&&!param)
+  const sample=page==='learning'?globalView.learningSample():all?state.projects.every(g=>g.demo):p.demo
   const routeFor=id=>['routes','time'].includes(id)?id+(page==='item'||(['time','routes'].includes(page)&&param)?'/'+param:all?'':'/project'):id
   const links=[['board','board'],['chat','chat'],['routes','branch'],['time','time'],['tests','tests'],['roles','roles'],['catch','book'],
     ['overview','overview'],['desk','desk'],['learning','learning'],['usage','usage']]
@@ -110,7 +111,7 @@ function shell(body) {
     <header class="top">${btn('menu','','menu','plain mobile','aria-label="Navigation"')}
     <button class="plain selector" data-do="projects">${icon('folder')}<b>${all?'All projects':esc(p.name)}</b>${icon('down',14)}</button>
     ${icon('next',14)}<span>${labels[selected]}</span>
-    ${(!all&&p.demo||all&&state.projects.every(g=>g.demo))?'<span class="sample">Sample</span>':''}
+    ${sample?'<span class="sample">Sample</span>':''}
     <div class="spacer"></div>${btn('search','','search','plain','aria-label="Search work and commits"')}${workspace.meters(state.usage)}</header>
     <div class="content page-${page}">${!['desk','overview'].includes(page)?`<div id="approvals" class="panel" ${state.pending.length?'':'hidden'}>${roster.approvals()}</div>`:''}${body}</div></main>`
   workspace.position()
@@ -441,6 +442,7 @@ async function action(el) {
       }
       return action({dataset:{do:'new'}})
     case 'close': return dialog.close()
+    case 'importSessions':case 'removeSessions':
     case 'toggleSample': case 'refreshLimits': case 'reading':return globalView.action(el)
     case 'retryReview': {
       const {token}=i.reviewRetryView
@@ -560,6 +562,9 @@ async function submit(form) {
   if(op.startsWith('annotation'))return annotations.submit(form)
   switch(op) {
     case 'policy':case 'record':case 'removeRecord':case 'dispatch':case 'rating':return roster.submit(form)
+    case 'sessionPick':return globalView.previewSessions(form)
+    case 'sessionImport':await api(op,{token:values.token});break
+    case 'sessionRemove':await api(op,{...values,inputs:Number(values.inputs)});break
     case 'reading':await globalView.saveReading(values);break
     case 'playtestRow':await playtests.save(form,i);break
     case 'retryReview':await api(op,{id:i.id,token:values.token});dest='item/'+i.id+'/activity';break
@@ -633,6 +638,9 @@ document.addEventListener('click',e=>{
   const el=e.target.closest('[data-do]')
   if(el) guard(()=>action(el),el)
   if(e.target.closest('a') || (e.target.closest('main') && !e.target.closest('[data-do=menu]'))) app.classList.remove('expanded')
+})
+dialog.addEventListener('close',()=>{
+  if(!dialog.open&&dialog.querySelector('#sessionPick'))dialog.replaceChildren()
 })
 document.addEventListener('submit',e=>{e.preventDefault();guard(()=>submit(e.target),e.submitter)})
 document.addEventListener('input',e=>{

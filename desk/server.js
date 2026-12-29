@@ -24,6 +24,7 @@ const staticFiles = { '/': ['index.html','text/html'], '/app.js':['app.js','text
   '/decisions.css':['decisions.css','text/css'],
   '/names.js':['names.js','text/javascript'],
   '/controls.js':['controls.js','text/javascript'],
+  '/session-import.js':['session-import.js','text/javascript'],
   '/overview.js':['overview.js','text/javascript'],
   '/workspace.js':['workspace.js','text/javascript'], '/art.js':['art.js','text/javascript'],
   '/workspace.css':['workspace.css','text/css'], '/evidence.js':['evidence.js','text/javascript'],

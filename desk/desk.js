@@ -20,6 +20,7 @@ import {harnesses} from './harnesses.js'
 import {toolsMode,toolsView} from './harness-tools.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
+import {SessionImports} from './session-import.js'
 import {revisionReasons,workflowReview} from './workflow-review.js'
 import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
@@ -123,6 +124,7 @@ export class Desk {
     this.db.exec('CREATE TABLE IF NOT EXISTS desk(id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
     const row = this.db.prepare('SELECT data FROM desk WHERE id=1').get()
     this.state = row ? JSON.parse(row.data) : { projects: [], seq: 0 }
+    this.imports=new SessionImports(this.db)
     this.log=new SpawnLog(this.db)
     this.usage=new Subscriptions(this.db,this.home)
     this.models=new ModelCatalog(this.home)
@@ -428,6 +430,13 @@ export class Desk {
     if(action==='portfolio')return portfolio(this)
     if(action==='vaultProjects')return vaultProjects()
     if(action==='learning')return learning(this,input)
+    if(action==='importedSessions')return this.imports.list()
+    if(action==='sessionPreview')return this.imports.preview(input.summary)
+    if(action==='sessionImport'||action==='sessionRemove') {
+      const result=action==='sessionImport'?this.imports.apply(input):this.imports.remove(input)
+      this.save()
+      return result
+    }
     if(action==='workflowReview')return workflowReview(this.state.projects,input)
     if(action==='usage')return this.usage.refresh(input.force===true)
     if(action==='models')return this.models.read(input.tool,input.force===true)

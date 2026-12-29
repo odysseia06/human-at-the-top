@@ -355,6 +355,16 @@ The summary includes decisions without a selected reason. It excludes older even
 
 Automatic selection can use aggregate outcomes as a tie-breaker after three comparable sessions. Matching includes technology, request kind, stage, agent type and connection versions, model, effort and environment. Only approved candidates are eligible. Historical prompts, diffs and personal feedback text stay out of the selection evidence. Disable this in **Project defaults**. A small sample or a disagreement alone says little about quality.
 
+### Import local sessions
+
+In **Learning**, choose **All real projects** and **Import sessions**. Select individual JSONL session logs, usually under `~/.claude/projects` or `~/.codex/sessions`. Choose **Known HATT runs** separately for logs from HATT agents. The app never scans either folder for imports. A batch can contain up to 100 files, 256 MB and 8,000 input turns.
+
+**Preview** shows new, repeated and conflicting inputs by source. The app counts dated Claude Code user messages with IDs and Codex user input events with stable turn or item IDs. Tool results and assistant replies do not count. Logs that lack supported input records cannot be imported. The client mode can be interactive, headless or unknown. An interactive session alone cannot prove a person sent an input.
+
+Only a versioned summary reaches the local worker. Confirming saves hashed session and input IDs, UTC days, provider, source and whether usage was reported in `desk.sqlite`. The summary excludes filenames, message text and token totals. Repeating an import adds only new inputs and can fill in missing usage coverage. Conflicts are skipped. A preview expires after ten minutes or when you preview another batch.
+
+The panel covers all imported dates. Each row shows how many sessions reported usage at least once. Imported records stay outside project results, revision counts, agent selection and subscription readings. **Remove** clears a provider and source across all dates after confirmation. It leaves original files and HATT runs intact.
+
 ### Monitor subscriptions
 
 **Subscriptions** shows the account-wide percentage used, remaining allowance, local reset time and change within a window. Other tools and devices can contribute. Each provider controls which windows it reports. Token counts in individual logs remain separate.

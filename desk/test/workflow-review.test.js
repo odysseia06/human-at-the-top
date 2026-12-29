@@ -70,16 +70,17 @@ test('never reads discussion or returns guidance, notes or unrecognized reason t
   assert.doesNotMatch(JSON.stringify(result),/private/)
 })
 
-function learningView(projects,beforeReview=()=>{}) {
+function learningView(projects,beforeReview=()=>{},imports=[]) {
   const api=async (action,options)=>{
     if(action==='learning')return {groups:[],pairs:[],total:0}
+    if(action==='importedSessions')return imports
     assert.equal(action,'workflowReview')
     await beforeReview(options)
     return workflowReview(projects,options,now)
   }
   const view=createOverview({
     api,read:()=>({state:{projects:projects.map(p=>({name:p.id,...p}))}}),
-    refresh:()=>view.load('learning'),heading:text=>text,nav:()=>'',
+    refresh:()=>view.load('learning'),heading:text=>text,nav:()=>'',btn:(_,text)=>text,
     section:(text,extra='')=>text+extra,empty:text=>text,
     select:(label,key,options,value)=>label+' '+options[value],
     esc:String,when:time=>new Date(Date.parse(time)).toISOString()
@@ -173,4 +174,25 @@ test('Learning expires a quiet week when the oldest included decision leaves the
   const empty=learningView([])
   await empty.load('learning')
   assert.equal(empty.revisionsExpired(now+1),false)
+})
+
+test('imported coverage stays separate from the week, project filters, comparisons and the sample',async ()=>{
+  const sample={...project('daybook'),demo:true}
+  const view=learningView([project('alpha'),sample],undefined,[
+    {provider:'claude',origin:'unknown',inputs:5,sessions:2,metered:1,first:'2026-02-02',last:'2026-02-04'}])
+  await view.load('learning')
+  await view.change({name:'learn-phase',value:'review'})
+  const html=view.learning()
+  assert.match(html,/Imported sessions/)
+  assert.match(html,/Claude Code · Unknown/)
+  assert.match(html,/5 inputs/)
+  assert.match(html,/1 of 2 sessions with usage/)
+  assert.match(html,/2026-02-02.*2026-02-04/)
+  assert.match(html,/No owner revisions/)
+  assert.match(html,/No completed sessions/)
+  for(const id of ['alpha','daybook']){
+    await view.change({name:'learnScope',value:id})
+    assert.equal(view.learningSample(),id==='daybook')
+    assert.doesNotMatch(view.learning(),/Imported sessions|Import sessions|Claude Code · Unknown/)
+  }
 })

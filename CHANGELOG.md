@@ -21,6 +21,7 @@
 
 ### Review and merge
 
+- Preview and import selected Claude Code and Codex session logs in Learning. Compare input counts and usage coverage by source, skip duplicates and remove an imported source locally.
 - Optionally label why you request a revision. Learning shows the last seven days of owner revisions and links to the affected requests.
 - Run a project check and two independent reviews on the same commit. Approve a local fast-forward merge after inspecting the patch.
 - See when a check timed out, was stopped by a signal or could not run. The run stops before the reviews and no repair is requested, because the patch has no result.

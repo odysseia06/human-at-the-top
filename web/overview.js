@@ -1,3 +1,4 @@
+import {createSessionImport} from './session-import.js'
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {sessionKind} from './controls.js'
@@ -19,6 +20,7 @@ const time=s=>s==null?'—':s<60?Math.round(s)+'s':Math.floor(s/60)+'m '+Math.fl
 const label=w=>(w.bucket?w.bucket+' · ':'')+(w.minutes===10080?'Weekly':w.minutes===300?'5 hours':w.minutes%60===0?w.minutes/60+' hours':w.minutes+' min')
 
 export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,heading,empty,warn,select,area,refresh,decisions}) {
+  const sessions=createSessionImport({api,btn,esc,modal,section,select,names})
   let projects=[],learn,filter={},scope='',hideSample=false
   const jump=(id,route,body,cls)=>`<button class="${cls}" type="button" data-do="switch" data-id="${esc(id)}" data-route="${esc(route)}">${body}</button>`
   function meter(provider,compact) {
@@ -154,6 +156,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
       `<div class="learningScope">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(names)},learn.scope)}
       ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}</div>
       ${ownerRevisions(learn.revisions,names)}
+      ${learn.scope?'':sessions.panel(learn.imports)}
       ${section('Agent combinations',`<span class="count">${rows.length}</span>`)}
       <p>Compare the same request type, technology, role and instructions. Three completed attempts make a group eligible to inform automatic selection. Your approved choices still apply.</p>
       <div class="logfilters agentFilters">${choices('stack','Technology')}${choices('kind','Request')}${choices('phase','Stage')}</div>
@@ -194,8 +197,10 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(page==='learning') {
       const demo=!!read().state.projects.find(p=>p.id===scope)?.demo
       const options={scope,demo}
-      const [results,revisions]=await Promise.all([api('learning',options),api('workflowReview',options)])
-      if(options.scope===scope)learn={...results,revisions,demo,scope}
+      const [results,revisions,imports]=await Promise.all([
+        api('learning',options),api('workflowReview',options),scope?[]:api('importedSessions')
+      ])
+      if(options.scope===scope)learn={...results,revisions,imports,demo,scope}
     }
   }
   async function update(force=false) {
@@ -208,6 +213,8 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
   }
   function action(el) {
     const {do:op,provider}=el.dataset
+    if(op==='importSessions')return sessions.open()
+    if(op==='removeSessions')return sessions.remove(learn.imports[el.dataset.index])
     if(op==='toggleSample'){hideSample=!hideSample;return refresh()}
     if(op==='refreshLimits')return update(true).then(refresh)
     if(op==='reading')return modal('Enter '+names[provider]+' usage',
@@ -224,7 +231,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     notice('Account reading saved')
   }
   async function switchScope(el) {
-    // Keep the control paired with the displayed results until both queries succeed.
+    // Keep the control paired with the displayed results until all queries succeed.
     const next=el.value,previous=learn?.scope||'',previousFilter=filter
     el.value=previous
     el.disabled=true
@@ -240,5 +247,6 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(el.name==='learnScope')return switchScope(el)
     if(el.name?.startsWith('learn-')){filter[el.name.slice(6)]=el.value;return refresh()}
   }
-  return {load,overview,usage,learning,revisionsExpired,rounds,action,change,saveReading,update}
+  return {load,overview,usage,learning,learningSample:()=>learn?.demo,previewSessions:sessions.preview,
+    revisionsExpired,rounds,action,change,saveReading,update}
 }
