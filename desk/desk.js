@@ -6,7 +6,7 @@ import { checkout, changes, requireThat, revision, string, executable, git } fro
 import { defaults, invoke, object, plan, prompts, settings } from './agents.js'
 import { History, commits, pullRequest } from './history.js'
 import { examples, samplePlan, setupSample } from './sample.js'
-import { event, interruptedRepair, merge, now, runSlice } from './workflow.js'
+import { event, interruptedRepair, merge, now, runSlice, verifyRevision } from './workflow.js'
 import { createLibrary, entry, freeze, migrate, updateLibrary } from './roster.js'
 import { SpawnLog } from './log.js'
 import { turkishNames } from '../web/names.js'
@@ -20,6 +20,11 @@ import {harnesses} from './harnesses.js'
 import {toolsMode,toolsView} from './harness-tools.js'
 import {AppLog} from './app-log.js'
 import {learning,portfolio,stack,vaultProjects} from './insights.js'
+import {corrections,correctionChoices,changeCorrection} from './corrections.js'
+import {WorkflowExport} from './workflow-export.js'
+import {SessionImports} from './session-import.js'
+import {workflowTrials,changeWorkflowTrial} from './workflow-trials.js'
+import {revisionReasons,workflowReview} from './workflow-review.js'
 import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
 import {shipmentCoverage} from './shipment.js'
@@ -122,6 +127,8 @@ export class Desk {
     this.db.exec('CREATE TABLE IF NOT EXISTS desk(id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
     const row = this.db.prepare('SELECT data FROM desk WHERE id=1').get()
     this.state = row ? JSON.parse(row.data) : { projects: [], seq: 0 }
+    this.imports=new SessionImports(this.db)
+    this.workflowExport=new WorkflowExport()
     this.log=new SpawnLog(this.db)
     this.usage=new Subscriptions(this.db,this.home)
     this.models=new ModelCatalog(this.home)
@@ -162,9 +169,29 @@ export class Desk {
     this.db.exec('COMMIT')
     this.witness = new Witness(this)
   }
-  save() {
-    this.state.seq++
-    this.db.prepare('INSERT OR REPLACE INTO desk VALUES(1,?)').run(JSON.stringify(this.state))
+  writeState(next) {
+    this.db.prepare('INSERT OR REPLACE INTO desk VALUES(1,?)').run(JSON.stringify(next))
+  }
+  save(state=this.state) {
+    const next={...state,seq:this.state.seq+1}
+    this.writeState(next)
+    Object.assign(this.state,next)
+  }
+  changeImports(input) {
+    // The summary rows and the sequence seen by other windows commit together.
+    const seq=this.state.seq+1
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result=input.action==='sessionImport'?this.imports.apply(input):this.imports.remove(input)
+      this.writeState({...this.state,seq})
+      this.db.exec('COMMIT')
+      this.state.seq=seq
+      this.imports.committed(input,result)
+      return result
+    } catch(error) {
+      if(this.db.isTransaction)this.db.exec('ROLLBACK')
+      throw error
+    }
   }
   async init() {
     if (this.state.projects.length) return
@@ -323,8 +350,8 @@ export class Desk {
   job(key, fn, fail, done) {
     requireThat(!this.jobs.has(key), 'Already running.')
     const controller = new AbortController()
-    this.jobs.set(key, controller)
     this.save()
+    this.jobs.set(key, controller)
     Promise.resolve().then(() => fn(controller.signal)).catch(error => {
       const {aborted} = controller.signal
       const fields = {job:key.split(':').slice(0,2).join(':'),cancelled:aborted,error}
@@ -341,6 +368,17 @@ export class Desk {
   pump(p) {
     const item=projectDecisions(this,p,{queueOnly:true}).next
     if (!item) return
+    try { this.startQueued(p,item) }
+    catch(error) {
+      // The queued decision is already on disk. Reopening also pauses queued
+      // projects, so recovery does not depend on another write succeeding.
+      p.mode='paused'
+      Object.assign(item,{status:'queued',stage:'',
+        error:'The request is queued. HATT could not save the run start. Check local storage, then resume the queue.'})
+      this.appLog.failure('run.start-failed',{project:p.id,request:item.id,error})
+    }
+  }
+  startQueued(p,item) {
     Object.assign(item, { status:'running', error:'', stage:'Starting' })
     this.job(p.id + ':' + item.id, signal => runSlice(this, p, item, signal), (message, aborted) => {
       item.status = aborted ? 'cancelled' : 'blocked'
@@ -427,6 +465,27 @@ export class Desk {
     if(action==='portfolio')return portfolio(this)
     if(action==='vaultProjects')return vaultProjects()
     if(action==='learning')return learning(this,input)
+    if(action==='importedSessions')return this.imports.list()
+    if(action==='sessionPreview')return this.imports.preview(input.summary)
+    if(action==='sessionImport'||action==='sessionRemove')return this.changeImports(input)
+    if(action==='corrections')return corrections(this.state,input)
+    if(action==='correctionChoices')return correctionChoices(this.state,input)
+    if(action==='saveCorrection'||action==='removeCorrection'){
+      const next={...this.state}
+      changeCorrection(next,input)
+      this.save(next)
+      return
+    }
+    if(action==='workflowTrials')return workflowTrials(this.state,input)
+    if(['startWorkflowTrial','reviewWorkflowTrial','removeWorkflowTrial'].includes(action)){
+      const next={...this.state}
+      changeWorkflowTrial(next,input)
+      this.save(next)
+      return
+    }
+    if(action==='previewWorkflowExport')return this.workflowExport.preview(this)
+    if(action==='exportWorkflowReview')return this.workflowExport.write(this,input)
+    if(action==='workflowReview')return workflowReview(this.state.projects,input)
     if(action==='usage')return this.usage.refresh(input.force===true)
     if(action==='models')return this.models.read(input.tool,input.force===true)
     if(action==='sandboxProbe')return probeIsolation()
@@ -535,8 +594,13 @@ export class Desk {
     }
     if (action === 'mode') {
       requireThat(['paused','active','draining'].includes(input.mode), 'Unknown queue mode.')
-      p.mode = input.mode
-      this.save()
+      const previous=p.mode
+      p.mode=input.mode
+      try { this.save() }
+      catch(error) {
+        p.mode=previous
+        throw error
+      }
       this.pump(p)
       return
     }
@@ -565,6 +629,7 @@ export class Desk {
       return
     }
     this.locks.add(key)
+    let beforeRevision
     try {
       const editable = ['inbox','plan'].includes(item.status)
       if (['annotationSave','annotationReattach','annotationRemove','annotationMarkPlanRead'].includes(action)) {
@@ -601,18 +666,24 @@ export class Desk {
         for(const slice of item.slices)slice.id??=randomUUID()
         event(item,'owner','Approved the plan and run settings.')
       } else if(action==='resolveReview' && ['blocked','ready'].includes(item.status)) {
-        const r=item.run
+        const r=item.run,round=r?.rounds?.at(-1)
         const decision=projectDecisions(this,p,{includeProviderLimits:false}).items.get(item.id)
-        requireThat(r?.head===input.head && r.rounds?.at(-1)?.head===input.head && decision?.canResolveReview &&
+        requireThat(round && r.head===input.head && round.head===input.head && decision?.canResolveReview &&
           (!input.key || input.key===decision.key),'This review changed or the repair limit was reached. Start a fresh run.')
+        const {revisionReason:reason='unspecified'}=input
+        requireThat(revisionReasons.includes(reason),'Unknown revision reason.')
         const selected=input.selection?.annotationIds?.length
           ? selectedAnnotations(p,item,{...input.selection,target:'diff'}) : null
         const guidance=string(input.guidance||'',5000,!!selected)
         this.checkRun(p,item.config)
+        await verifyRevision(p,r,input.head)
+        beforeRevision=structuredClone(item)
+        round.ownerDecision=guidance || 'Revision requested with selected owner notes.'
         item.revisionNotes=selected?.text||''
         if(selected)recordAnnotationUse(selected.notes,'revision',r.head)
         Object.assign(item,{status:'queued',stage:'',guidance,error:'',resume:{head:r.head,guidance}})
-        event(item,'owner','Requested a revision of the reviewed patch.'+(guidance?' '+guidance:''))
+        const revision=round.id?{roundId:round.id,workerId:round.workerId,reason}:undefined
+        event(item,'owner','Requested a revision of the reviewed patch.'+(guidance?' '+guidance:''),{revision})
       } else if (action === 'retry' && item.slices.length && ['cancelled','blocked','ready'].includes(item.status)) {
         const config=this.assignment(p,input)
         item.guidance = string(input.guidance || '', 5000, true)
@@ -668,7 +739,15 @@ export class Desk {
       } else throw new Error('The item changed. Refresh before taking this action.')
     } finally {
       this.locks.delete(key)
-      this.save()
+      try { this.save() }
+      catch(error) {
+        // A later refresh or queue resume must never publish a rejected decision.
+        if(beforeRevision) {
+          for(const field of Object.keys(item))if(!Object.hasOwn(beforeRevision,field))delete item[field]
+          Object.assign(item,beforeRevision)
+        }
+        throw error
+      }
       this.pump(p)
     }
   }

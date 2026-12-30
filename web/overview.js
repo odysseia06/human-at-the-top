@@ -1,6 +1,14 @@
+import {createWorkflowTrials} from './workflow-trials.js'
+import {createCorrections} from './corrections.js'
+import {createSessionImport} from './session-import.js'
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {sessionKind} from './controls.js'
+
+export const revisionReasons={
+  unspecified:'No reason selected', missed:'Missed requirement', regression:'Regression',
+  explore:'Exploring an alternative', scope:'Changed requirement', mixed:'Multiple reasons'
+}
 
 const pretty=value=>Number(value.toFixed(1)).toLocaleString('en-US')
 const date=ms=>new Date(ms).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
@@ -14,8 +22,11 @@ const time=s=>s==null?'—':s<60?Math.round(s)+'s':Math.floor(s/60)+'m '+Math.fl
 const label=w=>(w.bucket?w.bucket+' · ':'')+(w.minutes===10080?'Weekly':w.minutes===300?'5 hours':w.minutes%60===0?w.minutes/60+' hours':w.minutes+' min')
 
 export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,heading,empty,warn,select,area,refresh,decisions}) {
+  const sessions=createSessionImport({api,btn,esc,modal,section,select,names})
   let projects=[],learn,filter={},scope='',hideSample=false
   const jump=(id,route,body,cls)=>`<button class="${cls}" type="button" data-do="switch" data-id="${esc(id)}" data-route="${esc(route)}">${body}</button>`
+  const trials=createWorkflowTrials({btn,esc,modal,section,select,jump})
+  const links=createCorrections({api,btn,esc,modal,notice,section,select,jump,reasons:revisionReasons})
   function meter(provider,compact) {
     const s=read().state.usage[provider],r=s.current
     const short=provider==='claude'?'Waiting for Claude Code':'No current reading'
@@ -100,7 +111,52 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(g.reviews>=3 && g.conflicts/g.reviews>=.5)return 'Frequent disagreement. Check whether the reviewer found real defects before changing assignments.'
     return 'Rate results in the run log to distinguish useful work from unnecessary changes.'
   }
+  function learningExpired(now=Date.now()) {
+    const trial=learn?.trials?.active
+    if(trial&&!trial.ready&&now>=trial.until)return true
+    const review=learn?.revisions,oldest=review?.references.at(-1)
+    return !!oldest && oldest.time+(review.until-review.from)<now
+  }
+  function ownerRevisions({decisions,requests,counts,references},names) {
+    const title=section('Owner revisions in the last 7 days')
+    const coverage='<small>Revisions from before tracking began are unclassified and excluded.</small>'
+    if(!decisions)return title+'<div class="panel focus"><p>No owner revisions recorded in this period.</p>'+coverage+'</div>'
+    const total=(n,unit)=>n+' '+unit+(n===1?'':'s')
+    const groups=Map.groupBy(references,r=>JSON.stringify([r.project,r.itemId]))
+    const rows=Array.from(groups.values(),refs=>{
+      const {project,itemId,time}=refs[0]
+      const reasons=Array.from(Map.groupBy(refs,r=>r.reason),([reason,list])=>
+        revisionReasons[reason]+(list.length>1?' × '+list.length:'')).join(' · ')
+      return jump(project,'item/'+itemId+'/activity',
+        `<b>${esc(names.get(project))} #${itemId}</b><span>${esc(reasons)}</span>${when(new Date(time).toISOString())}${icon('next')}`,'revisionLink')
+    }).join('')
+    const breakdown=Object.entries(counts).filter(([,c])=>c.decisions)
+      .sort((a,b)=>b[1].decisions-a[1].decisions)
+      .map(([key,c])=>`<div><dt>${revisionReasons[key]}</dt><dd>${c.decisions} <small>across ${total(c.requests,'request')}</small></dd></div>`).join('')
+    return title+`<div class="panel revisionPanel">
+      <div class="spread wrap"><strong>${total(decisions,'revision')} across ${total(requests,'request')}</strong>
+        <small>${counts.unspecified.decisions?counts.unspecified.decisions+' without a reason':'All revisions labeled'}</small></div>
+      <dl class="stats">${breakdown}</dl>
+      <div class="revisionLinks">${rows}</div></div>${coverage}`
+  }
+  function projectNames() {
+    const names=new Map(),used=new Set(['All real projects'])
+    for(const [name,group] of Map.groupBy(read().state.projects,p=>p.name)) {
+      let index=1
+      for(const p of group) {
+        const suffix=p.demo?' · Sample':''
+        let label=name+suffix
+        if(group.length>1||used.has(label)) {
+          do { label=name+' ('+(index++)+')'+suffix } while(used.has(label))
+        }
+        used.add(label)
+        names.set(p.id,label)
+      }
+    }
+    return names
+  }
   function learning() {
+    const names=projectNames()
     const records=learn.groups
     const choices=(key,caption)=>select(caption,'learn-'+key,{'':'All',...Object.fromEntries([...new Set(records.map(r=>r[key]))].map(v=>[v,key==='phase'?phases[v]||v:v]))},filter[key]||'')
     const rows=records.filter(g=>Object.entries(filter).every(([k,v])=>!v||g[k]===v))
@@ -116,12 +172,17 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     }
     const tile=(title,data)=>`<div><dt>${title}</dt><dd>${data}</dd></div>`
     return heading('Workflow learning',nav('roles/log','Rate a run','chip','button'))+
-      `<p>Compare the same request type, technology, role and instructions. Three completed attempts make a group eligible to inform automatic selection. Your approved choices still apply.</p>
-      <div class="logfilters">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(read().state.projects.map(p=>[p.id,p.name+(p.demo?' · Sample':'')]))},scope)}
-      ${choices('stack','Technology')}${choices('kind','Request')}${choices('phase','Stage')}</div>
-      ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}
-      ${comparisons.slice(0,3).map(v=>`<p class="info">${esc(v)}</p>`).join('')}
+      `<div class="learningScope">${select('Projects','learnScope',{'':'All real projects',...Object.fromEntries(names)},learn.scope)}
+      ${learn.scope?'':btn('previewWorkflowExport','Export review','book')}
+      ${learn.demo?'<p class="info">Daybook is simulated. Sample outcomes never influence real assignments.</p>':''}</div>
+      ${learn.demo?'':trials.panel(learn.trials,names)}
+      ${ownerRevisions(learn.revisions,names)}
+      ${learn.demo?'':links.panel(learn.corrections,names,learn.scope,learn.trials.busy)}
+      ${learn.scope?'':sessions.panel(learn.imports)}
       ${section('Agent combinations',`<span class="count">${rows.length}</span>`)}
+      <p>Compare the same request type, technology, role and instructions. Three completed attempts make a group eligible to inform automatic selection. Your approved choices still apply.</p>
+      <div class="logfilters agentFilters">${choices('stack','Technology')}${choices('kind','Request')}${choices('phase','Stage')}</div>
+      ${comparisons.slice(0,3).map(v=>`<p class="info">${esc(v)}</p>`).join('')}
       <div class="panel comparison">${rows.map(g=>`<article><div class="spread wrap"><h3>${esc(g.type)} ${g.typeVersion?'v'+g.typeVersion:''} · ${esc(g.connection)} ${g.connectionVersion?'v'+g.connectionVersion:''}</h3><small>${g.runs} session${g.runs===1?'':'s'}</small></div>
       <p>${[g.stack,g.kind,phases[g.phase],g.model,g.effort,g.environment,sessionKind(g)].filter(Boolean).map(esc).join(' · ')}</p>
       <dl class="stats">${tile('Median time',time(g.seconds))}${tile('Failures',g.failed+'/'+g.runs)}
@@ -157,7 +218,12 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     if(page==='overview')projects=await api('portfolio')
     if(page==='learning') {
       const demo=!!read().state.projects.find(p=>p.id===scope)?.demo
-      learn={...await api('learning',{scope,demo}),demo}
+      const options={scope,demo}
+      const [results,revisions,imports,corrections,experiments]=await Promise.all([
+        api('learning',options),api('workflowReview',options),scope?[]:api('importedSessions'),
+        demo?null:api('corrections',options),demo?null:api('workflowTrials',options)
+      ])
+      if(options.scope===scope)learn={...results,revisions,imports,corrections,trials:experiments,demo,scope}
     }
   }
   async function update(force=false) {
@@ -168,8 +234,25 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     const box=document.querySelector('#quotaRows')
     if(box)box.outerHTML=meters(box.classList.contains('compact'))
   }
+  async function previewExport() {
+    const note=await api('previewWorkflowExport')
+    if(note.quiet)return modal('A quiet week',
+      `<p>${esc(note.period)}</p><p>No owner revisions, imported inputs or trial activity to export. No file was created.</p>`)
+    return modal('Export workflow review',
+      `<input type="hidden" name="token" value="${esc(note.token)}">
+      <div><b>${esc(note.name)}</b><p>All real projects · Counts and verdicts only. Project names, prompts and draft text stay out.</p></div>
+      <pre tabindex="0" aria-label="Markdown preview">${esc(note.markdown)}</pre>
+      <label>Destination folder<input name="folder" placeholder="Full path to an existing notes folder" required autocomplete="off" spellcheck="false"></label>
+      <small>Choose a folder outside Git repositories and HATT data. HATT never replaces an existing note.</small>`,
+      'Save Markdown','exportWorkflowReview',true)
+  }
   function action(el) {
     const {do:op,provider}=el.dataset
+    if(op.endsWith('WorkflowTrial'))return trials.action(el,learn,projectNames())
+    if(op==='editCorrection'||op==='deleteCorrection'||op==='copyCorrection')return links.action(el,learn,projectNames())
+    if(op==='previewWorkflowExport')return previewExport()
+    if(op==='importSessions')return sessions.open()
+    if(op==='removeSessions')return sessions.remove(learn.imports[el.dataset.index])
     if(op==='toggleSample'){hideSample=!hideSample;return refresh()}
     if(op==='refreshLimits')return update(true).then(refresh)
     if(op==='reading')return modal('Enter '+names[provider]+' usage',
@@ -185,9 +268,23 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     await api('reading',{provider:values.provider,entries})
     notice('Account reading saved')
   }
+  async function switchScope(el) {
+    // Keep the control paired with the displayed results until all queries succeed.
+    const next=el.value,previous=learn?.scope||'',previousFilter=filter
+    el.value=previous
+    el.disabled=true
+    scope=next
+    filter={}
+    try { await refresh() }
+    catch(error) {
+      if(scope===next){scope=previous;filter=previousFilter}
+      throw error
+    } finally { el.disabled=false }
+  }
   function change(el) {
-    if(el.name==='learnScope'){scope=el.value;filter={};return refresh()}
+    if(el.name==='learnScope')return switchScope(el)
     if(el.name?.startsWith('learn-')){filter[el.name.slice(6)]=el.value;return refresh()}
   }
-  return {load,overview,usage,learning,rounds,action,change,saveReading,update}
+  return {load,overview,usage,learning,learningSample:()=>learn?.demo,previewSessions:sessions.preview,
+    learningExpired,rounds,action,change,saveReading,update}
 }

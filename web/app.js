@@ -1,7 +1,9 @@
 import {icon} from './icons.js'
 import {face} from './art.js'
 import {createAgents} from './roster.js'
-import {createOverview} from './overview.js'
+import {trialInput} from './workflow-trials.js'
+import {filterCorrections} from './corrections.js'
+import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
 import {checkStatus,createEvidence,reviewEvent} from './evidence.js'
 import {createAnnotations} from './annotations.js'
@@ -95,6 +97,7 @@ const witness=createWitness({esc,api,isCurrent:id=>location.hash.split('/')[0]==
 function shell(body) {
   const selected=page==='item'?'chat':page==='brief'?'catch':page
   const all=['overview','learning','usage'].includes(page)||(['board','routes','time'].includes(page)&&!param)
+  const sample=page==='learning'?globalView.learningSample():all?state.projects.every(g=>g.demo):p.demo
   const routeFor=id=>['routes','time'].includes(id)?id+(page==='item'||(['time','routes'].includes(page)&&param)?'/'+param:all?'':'/project'):id
   const links=[['board','board'],['chat','chat'],['routes','branch'],['time','time'],['tests','tests'],['roles','roles'],['catch','book'],
     ['overview','overview'],['desk','desk'],['learning','learning'],['usage','usage']]
@@ -110,7 +113,7 @@ function shell(body) {
     <header class="top">${btn('menu','','menu','plain mobile','aria-label="Navigation"')}
     <button class="plain selector" data-do="projects">${icon('folder')}<b>${all?'All projects':esc(p.name)}</b>${icon('down',14)}</button>
     ${icon('next',14)}<span>${labels[selected]}</span>
-    ${(!all&&p.demo||all&&state.projects.every(g=>g.demo))?'<span class="sample">Sample</span>':''}
+    ${sample?'<span class="sample">Sample</span>':''}
     <div class="spacer"></div>${btn('search','','search','plain','aria-label="Search work and commits"')}${workspace.meters(state.usage)}</header>
     <div class="content page-${page}">${!['desk','overview'].includes(page)?`<div id="approvals" class="panel" ${state.pending.length?'':'hidden'}>${roster.approvals()}</div>`:''}${body}</div></main>`
   workspace.position()
@@ -399,7 +402,7 @@ async function poll() {
     !(page==='roles' && (param==='defaults' || $('#rating')))) {
     try {
       const next=await api('view')
-      if(state.seq!==next.seq) return await refresh()
+      if(state.seq!==next.seq || (page==='learning' && globalView.learningExpired())) return await refresh()
       if(['board','usage','overview'].includes(page))await updateUsage()
     } catch(e) { notice(e.message,true) }
   }
@@ -441,6 +444,9 @@ async function action(el) {
       }
       return action({dataset:{do:'new'}})
     case 'close': return dialog.close()
+    case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
+    case 'editCorrection':case 'deleteCorrection':case 'copyCorrection':
+    case 'previewWorkflowExport':case 'importSessions':case 'removeSessions':
     case 'toggleSample': case 'refreshLimits': case 'reading':return globalView.action(el)
     case 'retryReview': {
       const {token}=i.reviewRetryView
@@ -454,6 +460,7 @@ async function action(el) {
       annotations.setContext(await api('annotationContext',{id:i.id,target:'diff'}))
       return modal('Request a revision',`<input type="hidden" name="head" value="${esc(i.run.head)}"><input type="hidden" name="key" value="${esc(i.decision.key)}">
         <p>Revise ${short(i.run.head)} with the approved team. This uses a repair round and requires fresh checks and both reviews.</p>`+
+        select('Revision reason (optional)','revisionReason',revisionReasons,'unspecified')+
         area('Your decision and required changes','guidance','',5,false,'Describe a change or select a comment below')+annotations.handoff('diff'),'Revise this patch','resolveReview')
     }
     case 'recordPlaytest':case 'splitPlaytest':return playtests.action(el,i,{demo:p.demo})
@@ -559,11 +566,26 @@ async function submit(form) {
   if(op.startsWith('annotation'))return annotations.submit(form)
   switch(op) {
     case 'policy':case 'record':case 'removeRecord':case 'dispatch':case 'rating':return roster.submit(form)
+    case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
+      await api(op,trialInput(data));break
+    case 'saveCorrection':case 'removeCorrection': {
+      const {scope,groupId,version,requirement,kind}=values
+      const refs=data.getAll('evidence').map(value=>JSON.parse(value))
+      await api(op,{scope,groupId,version:version?Number(version):undefined,requirement,kind,refs})
+      break
+    }
+    case 'exportWorkflowReview':
+      result=await api(op,{token:values.token,folder:values.folder})
+      dialog.close()
+      return notice(result.created?'Workflow review saved.':'This review is already saved. Your notes are unchanged.')
+    case 'sessionPick':return globalView.previewSessions(form)
+    case 'sessionImport':await api(op,{token:values.token});break
+    case 'sessionRemove':await api(op,{...values,inputs:Number(values.inputs)});break
     case 'reading':await globalView.saveReading(values);break
     case 'playtestRow':await playtests.save(form,i);break
     case 'retryReview':await api(op,{id:i.id,token:values.token});dest='item/'+i.id+'/activity';break
     case 'decisionFollowup':dest=await decisions.followup(values);break
-    case 'resolveReview':await api(op,{id:i.id,head:values.head,key:values.key,guidance:values.guidance,selection:annotations.selection(form)});dest='item/'+i.id+'/activity';break
+    case 'resolveReview':await api(op,{id:i.id,head:values.head,key:values.key,guidance:values.guidance,revisionReason:values.revisionReason,selection:annotations.selection(form)});dest='item/'+i.id+'/activity';break
     case 'connect':case 'createProject':
       localStorage.setItem('hatt-project',await api(op,values))
         workspace.reset()
@@ -633,8 +655,12 @@ document.addEventListener('click',e=>{
   if(el) guard(()=>action(el),el)
   if(e.target.closest('a') || (e.target.closest('main') && !e.target.closest('[data-do=menu]'))) app.classList.remove('expanded')
 })
+dialog.addEventListener('close',()=>{
+  if(!dialog.open&&dialog.querySelector('#sessionPick, #exportWorkflowReview'))dialog.replaceChildren()
+})
 document.addEventListener('submit',e=>{e.preventDefault();guard(()=>submit(e.target),e.submitter)})
 document.addEventListener('input',e=>{
+  if(e.target.form?.id==='saveCorrection'&&['evidence','findRevision'].includes(e.target.name))filterCorrections(e.target.form)
   if(e.target.id==='timeSlider')workspace.scrub(e.target)
   if(e.target.id==='filter') { workQuery=e.target.value; $('#rows').innerHTML=workRows() }
 })

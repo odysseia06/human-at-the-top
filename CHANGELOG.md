@@ -21,6 +21,11 @@
 
 ### Review and merge
 
+- Preview a weekly Markdown review in Learning and save counts and trial verdicts outside Git repositories. Existing notes stay untouched.
+- Track one workflow trial in Learning. Compare earlier and new requests, mark repeated corrections and record a verdict without changing agent settings.
+- Link owner revisions about the same requirement in Learning. Two distinct requests unlock a local instruction or regression check with links to the evidence.
+- Preview and import selected Claude Code and Codex session logs in Learning. Compare input counts and usage coverage by source, link matching Codex turn and message IDs, and remove an imported source locally.
+- Optionally label why you request a revision. Learning shows the last seven days of owner revisions and links to the affected requests.
 - Run a project check and two independent reviews on the same commit. Approve a local fast-forward merge after inspecting the patch.
 - See when a check timed out, was stopped by a signal or could not run. The run stops before the reviews and no repair is requested, because the patch has no result.
 - Add private notes to plans and diffs, compare versions and choose which comments to include in a revision.

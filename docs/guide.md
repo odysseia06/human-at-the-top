@@ -259,7 +259,9 @@ HATT groups duplicate findings and allows up to two automatic repair rounds. Rep
 ### Notes and revisions
 
 1. On **Request & plan** or **Changes**, select a line number, optionally select the last line of a range, then choose **Add private note**. Save notes locally. **Mark version read** sets the baseline for **Compare with last read**. Approval marks that plan read. Notes retain their original excerpt after a change. Confirm any reattachment yourself.
-2. Select the notes to include in **Discuss & revise**, **Give a decision** or **Request revision**. A requested revision withdraws merge readiness, spends a repair round and requires new checks and both verdicts. Selected comments go only to the planner drafting the plan or the worker revising the patch. The local run log can retain prompts. A follow-up puts the note in a new inbox request.
+2. Select the notes to include in **Discuss & revise**, **Give a decision** or **Request revision**. You can choose a **Revision reason** for Learning. The reason stays local and is excluded from agent prompts. A requested revision withdraws merge readiness, spends a repair round and requires new checks and both verdicts. Selected comments go only to the planner drafting the plan or the worker revising the patch. The local run log can retain prompts. A follow-up puts the note in a new inbox request.
+
+HATT checks the target branch, target commit and reviewed checkout before accepting a revision and again when it starts. If they change while the revision waits in the queue, the decision still counts once. Inspect the checkout and start a fresh run.
 
 ### Review and recovery
 
@@ -345,9 +347,57 @@ From a source checkout, `npm run --silent inspect` prints a JSON report on the a
 
 ### Learn from results
 
+**Owner revisions in the last 7 days** counts each reviewed round you asked to revise. Two revisions of one request count as two decisions on one request. Select a row to open its activity. The project selector applies to the entire page. The technology, request and stage filters below apply only to comparisons.
+
+If HATT saves your revision but cannot save the start of the run, the request stays queued and the project pauses. Check local storage and choose **Resume**. The saved decision still counts once.
+
+The summary includes decisions without a selected reason. It excludes older events without revision metadata, automatic repairs, plan edits and fresh runs. HATT uses the labels you choose, without analyzing conversations or sending labels to a model. Sample results stay separate.
+
 **Learning** compares first-pass acceptance, repairs, failed sessions, median time, owner ratings and reviewer disagreement. Open a named session to record a useful catch, false alarm, unnecessary complexity or regression.
 
 Automatic selection can use aggregate outcomes as a tie-breaker after three comparable sessions. Matching includes technology, request kind, stage, agent type and connection versions, model, effort and environment. Only approved candidates are eligible. Historical prompts, diffs and personal feedback text stay out of the selection evidence. Disable this in **Project defaults**. A small sample or a disagreement alone says little about quality.
+
+### Link recurring corrections
+
+In **Learning → Recurring corrections**, choose **Link revisions**. Describe the expected behavior and select **Instruction** or **Regression check**. Search by project, request number, title or reason. Select only revisions about the same requirement. The list includes all dates and the owner labels **Missed requirement**, **Regression** and **Multiple reasons**. Daybook, imported sessions and automatic repairs are excluded.
+
+Save a single example to revisit later. A draft appears when you link at least two different requests. Several rounds on the same request count once toward that threshold. Use **All real projects** to link across projects and see those groups. A project filter shows groups entirely within that project.
+
+Open an evidence link to review the original request activity. **Edit links** changes your wording, draft type or selection. Missing evidence or fewer than two requests hides the draft. **Remove** deletes the group and preserves the original revisions.
+
+**Copy draft** copies your wording with one verification step. HATT stores the links and expected behavior locally. It does not analyze conversations, call a model, edit instructions, change agent selection or send the draft to agents.
+
+### Try a workflow change
+
+Apply a draft yourself, then choose **Start trial** on its card in **Recurring corrections**. Choose a project and request type from the linked examples. HATT tracks one trial at a time. It saves a local copy of the draft and the comparison. Copying the draft alone starts nothing.
+
+**Workflow trials** compares the last three shipped requests of that type in that project with up to three new requests created and shipped after the trial starts. Collection stops after seven days or three new shipments, whichever comes first. A request counts once, at its final slice merge. Previously opened work, partial merges, Daybook and imports stay out of the new sample. A draft with links across projects is visible under **All real projects**.
+
+Open a request number to check the activity. In **Review trial**, mark each request **Affected** if the same correction came up or **Unaffected** if it did not. Linked examples in the earlier sample start as affected. Other requests start **Unlabeled**, even if the revision reason matches. The counts include every comparable request and show how many still lack a label. Missing labels or an empty week cannot establish an improvement.
+
+Choose **Save progress only** to return later. **Tried**, **Kept**, **Dropped** or **Dismissed** closes the trial and saves the comparison, even before the limit. HATT never chooses a verdict or updates an agent. Editing or removing the original links leaves trial records intact. Expand a completed trial to review the evidence or **Remove record** to delete that saved copy.
+
+### Export a workflow review
+
+In **Learning → All real projects**, choose **Export review**. Inspect the Markdown, enter the full path of an existing notes folder outside Git repositories, connected projects and HATT data, then choose **Save Markdown**. HATT creates the complete file before publishing it, so the destination must support hard links. Nothing runs on a schedule. A quiet week offers no file.
+
+HATT checks the actual folder locations, including directory links and Windows short names. If HATT reports that it cannot verify a connected project, check your access to the project folders and try saving again.
+
+The review covers today so far and the previous six UTC dates, matching the date precision of imported sessions. This can differ from the rolling seven days on the Learning page. A recurring correction needs linked revisions on at least two distinct requests in the period. The review separates imported inputs by source. It includes trials that started, collected a request, finished collecting or received a verdict in that period. It omits project names, paths, identifiers, messages and draft text.
+
+The preview expires after ten minutes, when another preview opens or if the summary changes. HATT writes `YYYY-MM-DD HATT Workflow Review.md`. Repeating the same export leaves the file and **Your verdict** intact. If the summary differs, move the earlier snapshot or choose another folder to save a new one. Editing the note never changes a trial in HATT.
+
+### Import local sessions
+
+In **Learning**, choose **All real projects** and **Import sessions**. Select individual JSONL session logs, usually under `~/.claude/projects` or `~/.codex/sessions`. Choose **Known HATT runs** separately for logs from HATT agents. The app never scans either folder for imports. A batch can contain up to 100 files, 256 MB, 8,000 input turns and 16,000 input IDs.
+
+**Preview** shows new, repeated and conflicting inputs by source. The app counts dated Claude Code user messages with IDs and Codex user input events with stable turn or item IDs. Tool results and assistant replies do not count. Logs that lack supported input records cannot be imported. The client mode can be interactive, headless or unknown. An interactive session alone cannot prove a person sent an input.
+
+When a Codex log reports both a turn ID and a message ID, HATT can link their hashes and count the input once across files. Choose **Link input IDs** if the preview offers only new links. If the IDs point to different saved inputs, HATT flags a conflict and leaves both intact.
+
+Only a versioned summary reaches the local worker. Confirming saves hashed session and input IDs, UTC days, provider, source and whether usage was reported in `desk.sqlite`. The summary excludes filenames, message text and token totals. Repeating an import adds only new inputs and can fill in missing usage coverage. Conflicts are skipped. A preview expires after ten minutes or when you preview another batch.
+
+The panel covers all imported dates. Each row shows how many sessions reported usage at least once. Imported records stay outside project results, revision counts, agent selection and subscription readings. **Remove** clears a provider and source across all dates after confirmation. It leaves original files and HATT runs intact. If the source changes while the dialog is open, refresh Learning and confirm the current row.
 
 ### Monitor subscriptions
 

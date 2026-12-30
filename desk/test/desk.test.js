@@ -1589,6 +1589,12 @@ test('routing learns only from comparable measured real work within approved opt
   assert.equal(result.length,1)
   assert.equal(result[0].accepted,3)
   assert.equal(result[0].complexity,1)
+  w.item.events.push({role:'owner',time:new Date(Date.now()-1000).toISOString(),text:'private guidance',
+    revision:{roundId:'review',workerId:third.id,reason:'regression'}})
+  const summary=await w.call('workflowReview',{scope:w.p.id})
+  assert.equal(summary.counts.regression.decisions,1)
+  assert.doesNotMatch(JSON.stringify(summary),/private/)
+  assert.deepEqual(hints(w.desk,w.p,w.item,config),result)
   assert.ok(!JSON.stringify(result).includes('private'))
   assert.deepEqual(hints(w.desk,w.p,w.item,{...config,learn:false}),[])
   assert.deepEqual(hints(w.desk,{...w.p,demo:true},w.item,config),[])
@@ -1627,9 +1633,13 @@ test('owner can revise an existing disputed patch and review again, with linked 
   const {head,dir}=w.item.run
   assert.equal(w.p.items.length,2)
   assert.equal(w.p.items[1].origin.item,w.item.id)
+  const round=w.item.run.rounds[0]
+  const revisions=()=>w.item.events.filter(e=>e.revision).map(e=>e.revision)
   await assert.rejects(w.call('resolveReview',{head:'stale',guidance:'Try UTC.'}),/changed/)
-  await w.call('resolveReview',{head,guidance:'Use UTC.'})
+  assert.deepEqual(revisions(),[])
+  await w.call('resolveReview',{head,guidance:'Use UTC.',revisionReason:'missed'})
   await settled(w.desk)
+  assert.deepEqual(revisions(),[{roundId:round.id,workerId:round.workerId,reason:'missed'}])
   assert.equal(w.item.status,'ready',w.item.error)
   assert.equal(w.item.run.dir,dir)
   assert.notEqual(w.item.run.head,head)
@@ -1638,6 +1648,9 @@ test('owner can revise an existing disputed patch and review again, with linked 
   assert.equal(w.p.items.length,2)
   await w.call('merge',{head:w.item.run.head,acceptMissing:true,tryout:true})
   assert.equal(w.item.tryout.status,'pending')
+  const reopened=new Desk(w.desk.home)
+  t.cleanups.push(()=>reopened.db.close())
+  assert.deepEqual(reopened.get(w.p.id).items[0].events.find(e=>e.revision).revision,revisions()[0])
   const groups=await w.call('portfolio')
   assert.ok(groups[0].items.some(i=>i.tryout==='pending'))
   const team=(await w.call('learning')).pairs[0]
@@ -1645,6 +1658,87 @@ test('owner can revise an existing disputed patch and review again, with linked 
   assert.equal(team.rounds,2)
   await w.call('playtest',{outcome:'changes',note:'Show the date in the toolbar'})
   assert.equal(w.p.items[2].status,'inbox')
+})
+test('ready patch revision validates the reason, records one decision and keeps it through a fresh run',async t=>{
+  const calls=[]
+  const w=await workspace(t,async args=>{
+    calls.push({phase:args.phase,text:args.prompt+'\n'+args.packet})
+    return args.phase==='work'?worker(args):answer(ok)
+  })
+  await w.edit();await w.approve();await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  const {head,rounds:[round]}=w.item.run
+  const input={head,guidance:'Keep the daily total.'}
+  const before=w.item.events.length
+  for(const revisionReason of ['other',null,['scope'],'constructor'])
+    await assert.rejects(w.call('resolveReview',{...input,revisionReason}),/revision reason/i)
+  assert.equal(w.item.events.length,before)
+  assert.equal(w.item.status,'ready')
+  await w.call('mode',{mode:'paused'})
+  await w.call('resolveReview',{...input,revisionReason:'explore'})
+  await assert.rejects(w.call('resolveReview',input),/changed/)
+  const decisions=()=>w.item.events.filter(e=>e.role==='owner'&&e.revision).map(e=>e.revision)
+  const expected=[{roundId:round.id,workerId:round.workerId,reason:'explore'}]
+  assert.deepEqual(decisions(),expected)
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(calls.slice(3).map(c=>c.phase),['work','review','review'])
+  assert.match(calls[3].text,/Keep the daily total/)
+  assert.doesNotMatch(JSON.stringify(calls),/explore|revisionReason/)
+  await w.call('retry');await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(decisions(),expected)
+})
+test('stale target and changed worker checkout cannot record an owner revision',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const {dir,head}=w.item.run
+  const input={head,guidance:'Show the date.',revisionReason:'scope'}
+  const before=w.item.events.length
+  const file=path.join(dir,'daybook.mjs')
+  const original=readFileSync(file)
+  appendFileSync(file,'// unreviewed edit\n')
+  await assert.rejects(w.call('resolveReview',input),/working copy changed/i)
+  writeFileSync(file,original)
+  await git(w.p.path,['switch','-c','unrelated'])
+  await assert.rejects(w.call('resolveReview',input),/target or reviewed commit changed/i)
+  await git(w.p.path,['switch','main'])
+  appendFileSync(path.join(w.p.path,'daybook.mjs'),'// new work\n')
+  await commit(w.p.path,'Advance target',true)
+  await assert.rejects(w.call('resolveReview',input),/target or reviewed commit changed/i)
+  assert.equal(w.item.events.length,before)
+  assert.equal(w.item.status,'ready')
+  assert.equal(w.item.run.rounds[0].ownerDecision,undefined)
+})
+test('a checkout change while queued blocks revision without reopening the same decision',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const {dir,head}=w.item.run
+  const input={head,guidance:'Keep the daily total.',revisionReason:'missed'}
+  await w.call('resolveReview',input)
+  const file=path.join(dir,'daybook.mjs')
+  const original=readFileSync(file)
+  appendFileSync(file,'// changed while paused\n')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  assert.match(w.item.error,/working copy changed/i)
+  writeFileSync(file,original)
+  const decision=w.desk.view(w.p.id).project.items[0].decision
+  assert.equal(decision.canResolveReview,false)
+  await assert.rejects(w.call('resolveReview',{...input,revisionReason:'scope',key:decision.key}),/review changed/i)
+  assert.deepEqual(w.item.events.filter(e=>e.revision).map(e=>e.revision.reason),['missed'])
+  assert.equal(w.item.run.round,0)
+})
+test('revision of a legacy round without an ID still queues without inventing evidence',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  delete w.item.run.rounds[0].id
+  await w.call('resolveReview',{head:w.item.run.head,guidance:'Try a second layout.'})
+  assert.equal(w.item.status,'queued')
+  assert.equal(w.item.events.at(-1).revision,undefined)
 })
 test('an interrupted repair carries the reconciled advice only to the next worker with matching scope',async t=>{
   const calls=[]
@@ -2292,4 +2386,79 @@ test('parallel read-only agents can be cancelled individually',async t=>{
   const after=await w.call('spawns')
   assert.equal(after.find(r=>r.role==='reader').status,'cancelled')
   assert.equal(after.find(r=>r.role==='reviewer').status,'completed')
+})
+
+test('a failed owner revision save leaves the patch ready without queued guidance or evidence',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const previous=structuredClone(w.item)
+  const seq=w.desk.state.seq
+  w.desk.db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON desk
+    BEGIN SELECT RAISE(ABORT,'desk write failed'); END`)
+  await assert.rejects(w.call('resolveReview',{head:w.item.run.head,guidance:'Use UTC.',revisionReason:'missed'}),
+    /desk write failed/)
+  assert.deepEqual(w.item,previous)
+  assert.equal(w.desk.state.seq,seq)
+  w.desk.db.exec('DROP TRIGGER refuse')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.run.round,0)
+  assert.equal((await w.call('workflowReview')).decisions,0)
+})
+
+test('an upgrade keeps a queued decision consumed when the worker checkout changed',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const {head,dir}=w.item.run
+  await w.call('resolveReview',{head,guidance:'Use UTC.'})
+  // Older desks only recorded ownerDecision on a successful resume.
+  delete w.item.run.rounds.at(-1).ownerDecision
+  delete w.item.events.at(-1).revision
+  w.desk.save()
+  const file=path.join(dir,'daybook.mjs'),original=readFileSync(file)
+  appendFileSync(file,'// changed\n')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  writeFileSync(file,original)
+  assert.equal(w.desk.view(w.p.id).project.items[0].decision.canResolveReview,false)
+  await assert.rejects(w.call('resolveReview',{head,guidance:'Use local time.'}),/review changed/i)
+  assert.equal((await w.call('workflowReview')).decisions,0)
+})
+
+test('an accepted revision stays queued without a phantom job when the running transition cannot be saved',async t=>{
+  const calls=[]
+  const w=await workspace(t,async args=>{
+    calls.push(args.phase)
+    return args.phase==='work'?worker(args):answer(ok)
+  })
+  await w.edit();await w.approve();await settled(w.desk)
+  const {head}=w.item.run
+  w.desk.db.exec(`CREATE TEMP TRIGGER refuse_start BEFORE INSERT ON desk
+    WHEN json_extract(NEW.data,'$.projects[0].items[0].status')='running'
+    BEGIN SELECT RAISE(ABORT,'start write failed'); END`)
+  await w.call('resolveReview',{head,guidance:'Keep the filter.',revisionReason:'missed'})
+  assert.equal(w.desk.jobs.size,0)
+  assert.equal(w.item.status,'queued')
+  assert.equal(w.p.mode,'paused')
+  assert.match(w.item.error,/queued.*resume/i)
+  assert.equal(w.item.resume.head,head)
+  assert.equal(calls.length,3)
+  const stored=JSON.parse(w.desk.db.prepare('SELECT data FROM desk WHERE id=1').get().data).projects[0].items[0]
+  assert.equal(stored.status,'queued')
+  assert.equal(stored.resume.head,head)
+  w.desk.db.exec(`DROP TRIGGER refuse_start;
+    CREATE TEMP TRIGGER refuse_resume BEFORE INSERT ON desk
+    BEGIN SELECT RAISE(ABORT,'resume write failed'); END`)
+  await assert.rejects(w.call('mode',{mode:'active'}),/resume write failed/)
+  assert.equal(w.p.mode,'paused')
+  w.desk.db.exec('DROP TRIGGER refuse_resume')
+  await w.call('capture',{kind:'Bug',title:'Unrelated request'})
+  await w.call('edit',{id:2,design:'Other change',slices:[{title:'Another fix',criteria:'Check it'}]})
+  assert.equal(w.desk.jobs.size,0)
+  assert.equal(w.item.status,'queued')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(calls.slice(3),['work','review','review'])
+  assert.equal((await w.call('workflowReview')).decisions,1)
 })
