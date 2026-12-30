@@ -81,6 +81,7 @@ export function createWorkspace({esc,nav,btn,tag,api,read,refresh,empty,decision
       ${btn('studio','','down','plain studioToggle',`aria-expanded="${expanded}" aria-controls="studio" title="${toggle}" aria-label="${toggle}"`)}</div><div class="actions">
       ${!param&&groups.length>1&&groups.some(g=>g.demo)?btn('showDemo',projects.some(g=>g.demo)?'Hide sample':'Show sample','','plain'):''}
       ${nav('work','List','work','subtle')}
+      ${real?btn('switch','Explore','idea','plain',`data-id="${real.id}" data-route="explore"`):''}
       ${real?btn('captureOn','New request','add','primary',`data-id="${real.id}"`):btn('connect','Connect project','add','primary')}</div></div>
       <div id="studio" ${expanded?'':'hidden'}>
         <div>${studio(visible,permissions,dest)}</div>

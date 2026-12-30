@@ -40,6 +40,16 @@ If you keep project notes in Obsidian, select the folder for this project. Impor
 - **Routes** and **Timeline** show agent sessions, review rounds and timing. Select a linked author in **Discussion** or **Reviews** to inspect a specific call.
 - **Review & merge** opens the final diff for approval. After merging, open **Request & plan** to inspect the commit in **Catch Up**.
 
+### Explore alternatives
+
+In a connected project, open **Board → Explore → New exploration**. Give the decision a title, describe two possible behaviors and write the question a playtest should answer. Add observations now or edit the notes later.
+
+Compare the options side by side. Choose one and optionally record why. You can change your choice, **Set aside** the comparison or resume it later. Editing the title, question or either behavior clears the choice and reason. Editing only the notes keeps them.
+
+**Create request** previews the title and chosen behavior. Confirm to create one **Feature** in the inbox. Open **View exploration** in **Request & plan** to revisit the read-only comparison. The unused option, question, notes and reason stay in Explore.
+
+Exploring and choosing do not call agents, add work to the queue or count as failed attempts in **Learning**. The new request follows the usual planning and approval steps.
+
 ### Run a request
 
 Start with **New request**. Draft with the orchestrator, discuss revisions or write the design and acceptance criteria yourself. Approve the exact plan and run settings. HATT calls each independently reviewable part of a request a *slice*. Each approved slice gets a separate checkout from the target branch. Only committed content is cloned, so uncommitted changes and ignored dependencies are absent.

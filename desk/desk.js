@@ -29,6 +29,7 @@ import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
 import {shipmentCoverage} from './shipment.js'
 import {returnBrief} from './return-brief.js'
+import {changeExploration,explorations} from './explore.js'
 import {criterionRecord,criterionView} from './criteria.js'
 import {projectDecisions,inspectDecision,createDecisionFollowup} from './decisions.js'
 import {seedPlaytests,mutatePlaytest} from './playtests.js'
@@ -516,6 +517,9 @@ export class Desk {
     if (action === 'connect') return this.connect(input)
     if (action === 'createProject') return this.createProject(input)
     const p = this.get(input.project)
+    if(action==='explorations')return explorations(this.state,p)
+    if(['createExploration','editExploration','chooseExploration','promoteExploration',
+      'shelveExploration','resumeExploration'].includes(action))return changeExploration(this,p,input,capture)
     if (action?.startsWith('witness')) return this.witness.handle(p,input)
     if(action==='permission') {
       const req=this.pending.get(input.ticket)

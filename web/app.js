@@ -11,6 +11,7 @@ import {archivedCriteria,criterionInput,linkCriterion,renderCriteria} from './cr
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {renderReturnBrief} from './return-brief.js'
+import {createExplore} from './explore.js'
 import {createPlaytests} from './playtests.js'
 import {createDecisions} from './decisions.js'
 import {createWitness} from './witness.js'
@@ -26,9 +27,9 @@ const age = time => {
   return s < 60 ? 'Just now' : s < 3600 ? Math.floor(s/60)+'m ago' : s < 86400 ? Math.floor(s/3600)+'h ago' : new Date(time).toLocaleDateString()
 }
 const when = t => `<time title="${esc(new Date(t).toLocaleString())}">${age(t)}</time>`
-const labels = {board:'Board',chat:'Conversations',routes:'Routes',time:'Timeline',tests:'Tests',overview:'All projects',desk:'Decisions',work:'All work',catch:'Catch Up',roles:'Agents',learning:'Learning',usage:'Subscriptions'}
+const labels = {board:'Board',chat:'Conversations',routes:'Routes',time:'Timeline',tests:'Tests',overview:'All projects',desk:'Decisions',work:'All work',explore:'Explore',catch:'Catch Up',roles:'Agents',learning:'Learning',usage:'Subscriptions'}
 const desktop=window.__TAURI__?.core
-let testData, annotationData, shipmentData, revisionData, returnData
+let testData, annotationData, shipmentData, revisionData, returnData, exploreData
 app.classList.toggle('compact',localStorage.getItem('hatt-compact')==='yes')
 const roles = {planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst',check:'Local check',owner:'You',system:'Run queue'}
 const states = {
@@ -92,6 +93,7 @@ function newAction() {
   return p.demo ? btn('connect','Connect project','add','primary') : btn('new','New request','add','primary')
 }
 const workspace=createWorkspace({esc,btn,nav,tag,api,empty,refresh,read:()=>({state,p,page,param}),decisions})
+const explore=createExplore({esc,btn,nav,heading,section,when,empty,area,field,modal})
 const evidence=createEvidence({esc,btn,nav,short})
 const playtests=createPlaytests({esc,short,when,nav,btn,field,area,select,modal,api,notice})
 const annotations=createAnnotations({esc,btn,area,section,modal,api,refresh,notice,nav,
@@ -184,7 +186,8 @@ function workRows() {
   return items.map(i=>`<a class="workrow" href="#item/${i.id}"><small>#${i.id}</small><strong>${esc(i.title)}</strong><small>${i.kind}</small>${tag(i.status)}${when(i.updated)}</a>`).join('') || empty('No work matches this view.')
 }
 function work() {
-  return `${heading('All work')}<div class="filters">${['open','shipped','cancelled','all'].map(f=>
+  const actions=`<div class="actions">${p.demo?'':nav('explore','Explore','idea','subtle')}${newAction()}</div>`
+  return `${heading('All work',actions)}<div class="filters">${['open','shipped','cancelled','all'].map(f=>
     btn('filter',f==='cancelled'?'Closed':f[0].toUpperCase()+f.slice(1),null,f===filter?'selected':'plain',`data-filter="${f}"`)).join('')}
     <input id="filter" type="search" aria-label="Filter work" value="${esc(workQuery)}" placeholder="Filter work"></div>
     <div id="rows" class="panel">${workRows()}</div>`
@@ -266,6 +269,7 @@ function itemPage(i) {
     ${i.run?.head?nav('item/'+i.id+'/tests','Inspect tests','meter','button'):''}
     ${calls.length?nav('routes/'+i.id,'Routes','branch','button')+nav('time/'+i.id,'Timeline','time','button'):''}</div>`
   const plan = tab!=='plan'?'':`<div class="prose">${esc(i.details || i.title)}</div>
+    ${i.explorationId?nav('explore/'+i.explorationId,'View exploration','idea','subtle'):''}
     ${annotations.renderPlan(annotationData,{
       exportButton:!p.demo && p.config.vault && i.slices.length ? btn('export','Save to Obsidian','book','small'):'',
       inspectSlice:index=>i.slices[index]?.shipped?btn('inspect','Inspect '+short(i.slices[index].shipped.head),'catch','small',`data-index="${index}"`):''
@@ -349,12 +353,17 @@ async function refresh() {
   if(version!==loading || route!==location.hash)return
   const details=[...document.querySelectorAll('details[open]')].map(d=>d.querySelector('summary').textContent)
   // Remove the previous request's controls before changing the action target.
-  const previous=$('.page-item')
+  const previous=$('.page-item, .page-explore')
   if(previous)previous.innerHTML='<p role="status">Loading…</p>'
   state=next
   p=state.project
   ;[page,param,tab]=location.hash.slice(1).split('/')
   if (!Object.hasOwn(labels,page) && !['item','brief'].includes(page)) page='board'
+  if(page==='explore') {
+    const data=await api('explorations')
+    if(version!==loading || route!==location.hash || data.project!==p.id)return
+    exploreData=data
+  }
   if(['board','routes','time'].includes(page)) {
     if(param!=='project'&&!/^[1-9]\d*$/.test(param||''))param=''
     await workspace.load()
@@ -398,7 +407,7 @@ async function refresh() {
     if(page==='catch') log=await api('commits',{query})
   }
   if(version!==loading) return
-  shell(({board:workspace.board,chat:workspace.chats,routes:workspace.activity,time:workspace.activity,tests:witness.render,overview:globalView.overview,learning:globalView.learning,usage:globalView.usage,desk:dashboard,work,roles:agents,item:()=>itemPage(i),catch:history,brief:()=>briefPage(currentBrief())})[page]())
+  shell(({board:workspace.board,chat:workspace.chats,routes:workspace.activity,time:workspace.activity,tests:witness.render,overview:globalView.overview,learning:globalView.learning,usage:globalView.usage,desk:dashboard,work,explore:()=>p.demo?empty('Connect a project to explore alternatives.'):explore.render(exploreData,param),roles:agents,item:()=>itemPage(i),catch:history,brief:()=>briefPage(currentBrief())})[page]())
   if(['board','usage','overview'].includes(page))updateUsage().catch(()=>{})
   if(page==='roles' && param==='connections')roster.models().catch(e=>notice(e.message,true))
   for(const d of document.querySelectorAll('details')) if(details.includes(d.querySelector('summary').textContent)) d.open=true
@@ -454,6 +463,7 @@ async function action(el) {
   const {do:op,index,id,head}=el.dataset
   const i=current(), b=currentBrief(), g=b?.groups[index]
   if(op.startsWith('annotation'))return annotations.action(el)
+  if(op.endsWith('Exploration'))return explore.action(el,exploreData,param)
   if(op==='decisionDiagnostic')return decisions.inspect(el)
   switch(op) {
     case 'quit':
@@ -594,6 +604,16 @@ async function submit(form) {
   const i=current()
   let dest, result
   if(op.startsWith('annotation'))return annotations.submit(form)
+  if(op.endsWith('Exploration')) {
+    const {project,explorationId,version}=values
+    const route=explorationId?'#explore/'+explorationId:'#explore'
+    const currentProject=()=>location.hash===route && p.id===project && (!repoId()||repoId()===project)
+    if(!currentProject())throw Error('Reopen Explore in the original project.')
+    const id=await api(op,{...values,version:Number(version)})
+    if(!currentProject() || !dialog.open || !form.isConnected)return
+    dialog.close()
+    return go(op==='promoteExploration'?'item/'+id+'/plan':'explore/'+id)
+  }
   switch(op) {
     case 'policy':case 'record':case 'removeRecord':case 'dispatch':case 'rating':return roster.submit(form)
     case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
