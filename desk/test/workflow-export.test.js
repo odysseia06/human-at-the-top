@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdirSync,mkdtempDisposableSync,readFileSync,readdirSync,statSync,symlinkSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempDisposableSync,readFileSync,readdirSync,realpathSync,statSync,symlinkSync,writeFileSync} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {Desk} from '../desk.js'
@@ -141,6 +141,21 @@ test('an alias in the saved project path still excludes its real subfolders',asy
   mkdirSync(nested)
   await assert.rejects(write((await preview()).token,nested),/folder|directory/i)
   assert.deepEqual(readdirSync(nested),[])
+})
+
+test('an inaccessible project blocks export with a path-free project access error',async t=>{
+  const {project,folder,preview,write}=fixture(t)
+  mkdirSync(project.path)
+  const resolve=realpathSync.native
+  const denied=t.mock.method(realpathSync,'native',file=>{
+    if(file===project.path)throw Object.assign(Error('Access denied at '+file),{code:'EACCES'})
+    return resolve(file)
+  })
+  const note=await preview()
+  await assert.rejects(write(note.token),e=>/access/i.test(e.message)&&/project/i.test(e.message)&&!e.message.includes(project.path))
+  assert.deepEqual(readdirSync(folder),[])
+  denied.mock.restore()
+  assert.deepEqual(await write(note.token),{created:true})
 })
 
 test('a linked output file cannot redirect the write',{skip:process.platform==='win32'},async t=>{

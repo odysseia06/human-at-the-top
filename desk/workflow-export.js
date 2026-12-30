@@ -79,20 +79,22 @@ function snapshot({state,imports},now) {
 
 const destinationError='Choose an existing folder outside Git repositories, connected projects and HATT data.'
 const stat=file=>lstatSync(file,{throwIfNoEntry:false})
+function projectRoot(base) {
+  try { return realpathSync.native(base) }
+  catch(error) {
+    // A saved project may have moved or been removed.
+    if(error.code==='ENOENT'||error.code==='ENOTDIR')return base
+    throw Error('Could not verify a connected project folder. Check project access and try again.')
+  }
+}
 function destination(folder,{home,state}) {
   requireThat(typeof folder==='string'&&path.isAbsolute(folder)&&(!windows||/^[a-z]:[\\/]/i.test(folder)),destinationError)
+  // Resolve both sides so Windows short names and directory links compare alike.
+  const projects=state.projects.map(p=>p.path).filter(Boolean).map(projectRoot)
   try {
     const dir=realpathSync.native(folder)
     requireThat(stat(dir).isDirectory(),destinationError)
-    // Resolve both sides so Windows short names and directory links compare alike.
-    const excluded=[home,root,...state.projects.map(p=>p.path).filter(Boolean)].map(base=>{
-      try { return realpathSync.native(base) }
-      catch(error) {
-        // A saved project may have moved or been removed.
-        if(error.code==='ENOENT'||error.code==='ENOTDIR')return base
-        throw error
-      }
-    })
+    const excluded=[realpathSync.native(home),realpathSync.native(root),...projects]
     for(let here=dir;;here=path.dirname(here)) {
       const marker=name=>stat(path.join(here,name))
       if(excluded.some(base=>!path.relative(base,here))||marker('.git')||

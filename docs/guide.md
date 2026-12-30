@@ -381,6 +381,8 @@ Choose **Save progress only** to return later. **Tried**, **Kept**, **Dropped** 
 
 In **Learning → All real projects**, choose **Export review**. Inspect the Markdown, enter the full path of an existing notes folder outside Git repositories, connected projects and HATT data, then choose **Save Markdown**. HATT creates the complete file before publishing it, so the destination must support hard links. Nothing runs on a schedule. A quiet week offers no file.
 
+HATT checks the actual folder locations, including directory links and Windows short names. If HATT reports that it cannot verify a connected project, check your access to the project folders and try saving again.
+
 The review covers today so far and the previous six UTC dates, matching the date precision of imported sessions. This can differ from the rolling seven days on the Learning page. A recurring correction needs linked revisions on at least two distinct requests in the period. The review separates imported inputs by source. It includes trials that started, collected a request, finished collecting or received a verdict in that period. It omits project names, paths, identifiers, messages and draft text.
 
 The preview expires after ten minutes, when another preview opens or if the summary changes. HATT writes `YYYY-MM-DD HATT Workflow Review.md`. Repeating the same export leaves the file and **Your verdict** intact. If the summary differs, move the earlier snapshot or choose another folder to save a new one. Editing the note never changes a trial in HATT.
