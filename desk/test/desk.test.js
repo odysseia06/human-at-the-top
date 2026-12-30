@@ -2447,7 +2447,16 @@ test('an accepted revision stays queued without a phantom job when the running t
   const stored=JSON.parse(w.desk.db.prepare('SELECT data FROM desk WHERE id=1').get().data).projects[0].items[0]
   assert.equal(stored.status,'queued')
   assert.equal(stored.resume.head,head)
-  w.desk.db.exec('DROP TRIGGER refuse_start')
+  w.desk.db.exec(`DROP TRIGGER refuse_start;
+    CREATE TEMP TRIGGER refuse_resume BEFORE INSERT ON desk
+    BEGIN SELECT RAISE(ABORT,'resume write failed'); END`)
+  await assert.rejects(w.call('mode',{mode:'active'}),/resume write failed/)
+  assert.equal(w.p.mode,'paused')
+  w.desk.db.exec('DROP TRIGGER refuse_resume')
+  await w.call('capture',{kind:'Bug',title:'Unrelated request'})
+  await w.call('edit',{id:2,design:'Other change',slices:[{title:'Another fix',criteria:'Check it'}]})
+  assert.equal(w.desk.jobs.size,0)
+  assert.equal(w.item.status,'queued')
   await w.call('mode',{mode:'active'});await settled(w.desk)
   assert.equal(w.item.status,'ready',w.item.error)
   assert.deepEqual(calls.slice(3),['work','review','review'])

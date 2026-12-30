@@ -594,8 +594,13 @@ export class Desk {
     }
     if (action === 'mode') {
       requireThat(['paused','active','draining'].includes(input.mode), 'Unknown queue mode.')
-      p.mode = input.mode
-      this.save()
+      const previous=p.mode
+      p.mode=input.mode
+      try { this.save() }
+      catch(error) {
+        p.mode=previous
+        throw error
+      }
       this.pump(p)
       return
     }
