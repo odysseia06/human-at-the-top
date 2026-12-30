@@ -349,6 +349,8 @@ From a source checkout, `npm run --silent inspect` prints a JSON report on the a
 
 **Owner revisions in the last 7 days** counts each reviewed round you asked to revise. Two revisions of one request count as two decisions on one request. Select a row to open its activity. The project selector applies to the entire page. The technology, request and stage filters below apply only to comparisons.
 
+If HATT saves your revision but cannot save the start of the run, the request stays queued and the project pauses. Check local storage and choose **Resume**. The saved decision still counts once.
+
 The summary includes decisions without a selected reason. It excludes older events without revision metadata, automatic repairs, plan edits and fresh runs. HATT uses the labels you choose, without analyzing conversations or sending labels to a model. Sample results stay separate.
 
 **Learning** compares first-pass acceptance, repairs, failed sessions, median time, owner ratings and reviewer disagreement. Open a named session to record a useful catch, false alarm, unnecessary complexity or regression.

@@ -2425,3 +2425,31 @@ test('an upgrade keeps a queued decision consumed when the worker checkout chang
   await assert.rejects(w.call('resolveReview',{head,guidance:'Use local time.'}),/review changed/i)
   assert.equal((await w.call('workflowReview')).decisions,0)
 })
+
+test('an accepted revision stays queued without a phantom job when the running transition cannot be saved',async t=>{
+  const calls=[]
+  const w=await workspace(t,async args=>{
+    calls.push(args.phase)
+    return args.phase==='work'?worker(args):answer(ok)
+  })
+  await w.edit();await w.approve();await settled(w.desk)
+  const {head}=w.item.run
+  w.desk.db.exec(`CREATE TEMP TRIGGER refuse_start BEFORE INSERT ON desk
+    WHEN json_extract(NEW.data,'$.projects[0].items[0].status')='running'
+    BEGIN SELECT RAISE(ABORT,'start write failed'); END`)
+  await w.call('resolveReview',{head,guidance:'Keep the filter.',revisionReason:'missed'})
+  assert.equal(w.desk.jobs.size,0)
+  assert.equal(w.item.status,'queued')
+  assert.equal(w.p.mode,'paused')
+  assert.match(w.item.error,/queued.*resume/i)
+  assert.equal(w.item.resume.head,head)
+  assert.equal(calls.length,3)
+  const stored=JSON.parse(w.desk.db.prepare('SELECT data FROM desk WHERE id=1').get().data).projects[0].items[0]
+  assert.equal(stored.status,'queued')
+  assert.equal(stored.resume.head,head)
+  w.desk.db.exec('DROP TRIGGER refuse_start')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'ready',w.item.error)
+  assert.deepEqual(calls.slice(3),['work','review','review'])
+  assert.equal((await w.call('workflowReview')).decisions,1)
+})

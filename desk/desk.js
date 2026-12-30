@@ -350,8 +350,8 @@ export class Desk {
   job(key, fn, fail, done) {
     requireThat(!this.jobs.has(key), 'Already running.')
     const controller = new AbortController()
-    this.jobs.set(key, controller)
     this.save()
+    this.jobs.set(key, controller)
     Promise.resolve().then(() => fn(controller.signal)).catch(error => {
       const {aborted} = controller.signal
       const fields = {job:key.split(':').slice(0,2).join(':'),cancelled:aborted,error}
@@ -368,6 +368,17 @@ export class Desk {
   pump(p) {
     const item=projectDecisions(this,p,{queueOnly:true}).next
     if (!item) return
+    try { this.startQueued(p,item) }
+    catch(error) {
+      // The queued decision is already on disk. Reopening also pauses queued
+      // projects, so recovery does not depend on another write succeeding.
+      p.mode='paused'
+      Object.assign(item,{status:'queued',stage:'',
+        error:'The request is queued. HATT could not save the run start. Check local storage, then resume the queue.'})
+      this.appLog.failure('run.start-failed',{project:p.id,request:item.id,error})
+    }
+  }
+  startQueued(p,item) {
     Object.assign(item, { status:'running', error:'', stage:'Starting' })
     this.job(p.id + ':' + item.id, signal => runSlice(this, p, item, signal), (message, aborted) => {
       item.status = aborted ? 'cancelled' : 'blocked'

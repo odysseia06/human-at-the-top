@@ -163,7 +163,7 @@ export function createSessionImport({api,btn,esc,modal,section,select,names}) {
   }
   function remove(row) {
     modal('Remove imported sessions?',`${hidden('provider',row.provider)}${hidden('origin',row.origin)}${hidden('inputs',row.inputs)}${hidden('version',row.version)}
-      <p>Remove all ${count(row.inputs,'input')} from <b>${source(row)}</b> across all dates? The original files and HATT run history stay in place.</p>`,
+      <p>Remove ${count(row.inputs,'input')} from <b>${source(row)}</b> across all dates? The original files and HATT run history stay in place.</p>`,
       'Remove','sessionRemove')
   }
   return {panel,open,preview,remove}
