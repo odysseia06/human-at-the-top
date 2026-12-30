@@ -123,13 +123,23 @@ test('destinations exclude app data, projects and nested Git worktrees, even thr
   mkdirSync(nested)
   mkdirSync(project.path)
   writeFileSync(path.join(folder,'.git'),'gitdir: elsewhere')
-  for(const dest of ['relative',desk.home,project.path,nested,path.join(folder,'private missing')])
-    await assert.rejects(write((await preview()).token,dest),e=>/folder|directory/i.test(e.message)&&!e.message.includes('private'))
+  const blocked={relative:'relative',home:desk.home,project:project.path,nested,missing:path.join(folder,'private missing')}
+  for(const [kind,dest] of Object.entries(blocked))
+    await assert.rejects(write((await preview()).token,dest),e=>/folder|directory/i.test(e.message)&&!e.message.includes('private'),kind)
   if(process.platform!=='win32'){
     const link=path.join(path.dirname(folder),'alias')
     symlinkSync(nested,link)
     await assert.rejects(write((await preview()).token,link),/folder|directory/i)
   }
+  assert.deepEqual(readdirSync(nested),[])
+})
+
+test('an alias in the saved project path still excludes its real subfolders',async t=>{
+  const {project,folder,preview,write}=fixture(t)
+  symlinkSync(folder,project.path,'junction')
+  const nested=path.join(folder,'notes')
+  mkdirSync(nested)
+  await assert.rejects(write((await preview()).token,nested),/folder|directory/i)
   assert.deepEqual(readdirSync(nested),[])
 })
 

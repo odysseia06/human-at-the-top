@@ -81,10 +81,18 @@ const destinationError='Choose an existing folder outside Git repositories, conn
 const stat=file=>lstatSync(file,{throwIfNoEntry:false})
 function destination(folder,{home,state}) {
   requireThat(typeof folder==='string'&&path.isAbsolute(folder)&&(!windows||/^[a-z]:[\\/]/i.test(folder)),destinationError)
-  const excluded=[home,root,...state.projects.map(p=>p.path).filter(Boolean)]
   try {
     const dir=realpathSync.native(folder)
     requireThat(stat(dir).isDirectory(),destinationError)
+    // Resolve both sides so Windows short names and directory links compare alike.
+    const excluded=[home,root,...state.projects.map(p=>p.path).filter(Boolean)].map(base=>{
+      try { return realpathSync.native(base) }
+      catch(error) {
+        // A saved project may have moved or been removed.
+        if(error.code==='ENOENT'||error.code==='ENOTDIR')return base
+        throw error
+      }
+    })
     for(let here=dir;;here=path.dirname(here)) {
       const marker=name=>stat(path.join(here,name))
       if(excluded.some(base=>!path.relative(base,here))||marker('.git')||
