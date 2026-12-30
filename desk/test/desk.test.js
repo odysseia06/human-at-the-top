@@ -2387,3 +2387,41 @@ test('parallel read-only agents can be cancelled individually',async t=>{
   assert.equal(after.find(r=>r.role==='reader').status,'cancelled')
   assert.equal(after.find(r=>r.role==='reviewer').status,'completed')
 })
+
+test('a failed owner revision save leaves the patch ready without queued guidance or evidence',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const previous=structuredClone(w.item)
+  const seq=w.desk.state.seq
+  w.desk.db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON desk
+    BEGIN SELECT RAISE(ABORT,'desk write failed'); END`)
+  await assert.rejects(w.call('resolveReview',{head:w.item.run.head,guidance:'Use UTC.',revisionReason:'missed'}),
+    /desk write failed/)
+  assert.deepEqual(w.item,previous)
+  assert.equal(w.desk.state.seq,seq)
+  w.desk.db.exec('DROP TRIGGER refuse')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.run.round,0)
+  assert.equal((await w.call('workflowReview')).decisions,0)
+})
+
+test('an upgrade keeps a queued decision consumed when the worker checkout changed',async t=>{
+  const w=await workspace(t,async args=>args.phase==='work'?worker(args):answer(ok))
+  await w.edit();await w.approve();await settled(w.desk)
+  await w.call('mode',{mode:'paused'})
+  const {head,dir}=w.item.run
+  await w.call('resolveReview',{head,guidance:'Use UTC.'})
+  // Older desks only recorded ownerDecision on a successful resume.
+  delete w.item.run.rounds.at(-1).ownerDecision
+  delete w.item.events.at(-1).revision
+  w.desk.save()
+  const file=path.join(dir,'daybook.mjs'),original=readFileSync(file)
+  appendFileSync(file,'// changed\n')
+  await w.call('mode',{mode:'active'});await settled(w.desk)
+  assert.equal(w.item.status,'blocked')
+  writeFileSync(file,original)
+  assert.equal(w.desk.view(w.p.id).project.items[0].decision.canResolveReview,false)
+  await assert.rejects(w.call('resolveReview',{head,guidance:'Use local time.'}),/review changed/i)
+  assert.equal((await w.call('workflowReview')).decisions,0)
+})

@@ -201,3 +201,12 @@ test('imported coverage stays separate from the week, project filters, compariso
     assert.doesNotMatch(view.learning(),/Imported sessions|Import sessions|Claude Code · Unknown/)
   }
 })
+
+test('real project labels cannot collide with generated suffixes or All real projects',async()=>{
+  const names=['Calendar','Calendar','Calendar (1)','All real projects','Calendar (2)','Calendar (2)']
+  const view=learningView(names.map((name,i)=>({...project('project-'+i,item(1,decision('r','scope'))),name})))
+  await view.load('learning')
+  const labels=[...view.learning().matchAll(/<b>([^<]+) #1<\/b>/g)].map(m=>m[1])
+  assert.equal(labels.length,names.length)
+  assert.equal(new Set(['All real projects',...labels]).size,names.length+1)
+})

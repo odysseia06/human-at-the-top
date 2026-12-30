@@ -139,11 +139,12 @@ export async function runSlice(desk, p, item, signal) {
   const task = resume || retry ? item.run : {id,dir,base,branch:await branch(p.path),head:base,round:0,
     checks:[],reviews:[],rounds:[],reviewRounds:[],approvedSettings:item.approvedProjectSettings || reviewSettings(p)}
   if(resume){
+    // Older desks queued an accepted decision without marking the round.
+    // Consume it even if the checkout changed while the queue was paused.
+    task.rounds.at(-1).ownerDecision ??= resume.guidance || 'Revision requested with selected owner notes.'
     await verifyRevision(p,task,resume.head)
     if(task.selection)Object.assign(config,structuredClone(task.selection.picks))
     task.round++
-    // Older desks stored this only after the worker resumed.
-    task.rounds.at(-1).ownerDecision ??= resume.guidance || 'Revision requested with selected owner notes.'
   }
   task.id ??= id
   task.reviewRounds ??= []

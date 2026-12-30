@@ -34,7 +34,7 @@ async function fixture(t) {
   await call('saveCorrection',{requirement,kind:'instruction',refs})
   const [g]=(await call('corrections')).groups
   const group={groupId:g.id,version:g.version}
-  return {call,p,repo,project,group,refs,get:id=>desk.get(id),
+  return {get desk(){return desk},call,p,repo,project,group,refs,get:id=>desk.get(id),
     begin:(change={})=>call('startWorkflowTrial',{...group,target:project,kind:'Bug',...change}),
     view:(opts={})=>call('workflowTrials',opts),
     add:(...items)=>{p.items.push(...items);p.next+=items.length},
@@ -220,4 +220,23 @@ test('a new project with no baseline can save progress, edit its source and resu
   assert.equal(saved.ready,false)
   t.mock.timers.tick(6*day)
   assert.equal((await view()).active.ready,true)
+})
+
+test('a rejected verdict or correction removal never becomes visible or persists on a later save',async t=>{
+  const w=await fixture(t)
+  await w.begin()
+  const {active}=await w.view()
+  const seq=w.desk.state.seq
+  w.desk.db.exec(`CREATE TEMP TRIGGER refuse BEFORE INSERT ON desk
+    BEGIN SELECT RAISE(ABORT,'desk write failed'); END`)
+  await assert.rejects(w.call('reviewWorkflowTrial',review(active,{},'kept')),/desk write failed/)
+  await assert.rejects(w.call('removeCorrection',w.group),/desk write failed/)
+  assert.deepEqual((await w.view()).active,active)
+  assert.equal((await w.call('corrections')).groups.length,1)
+  assert.equal(w.desk.state.seq,seq)
+  w.desk.db.exec('DROP TRIGGER refuse')
+  w.desk.save()
+  w.restart()
+  assert.deepEqual((await w.view()).active,active)
+  assert.equal((await w.call('corrections')).groups.length,1)
 })

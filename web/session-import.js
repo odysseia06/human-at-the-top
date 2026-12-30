@@ -12,6 +12,9 @@ const hasUsage=u=>['input_tokens','output_tokens','total_tokens'].some(k=>Number
 async function digest(provider,kind,id) {
   const bytes=new TextEncoder().encode(JSON.stringify([provider,kind,id]))
   const hash=await crypto.subtle.digest('SHA-256',bytes)
+  // Version 2 packs Codex input keys so 8,000 turn/item pairs still fit
+  // through the desktop and browser's 1 MiB request limit.
+  if(provider==='codex'&&kind==='input')return btoa(String.fromCharCode(...new Uint8Array(hash)))
   return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')
 }
 
@@ -33,7 +36,7 @@ function codexOrigin(source) {
 
 async function readSession(file,originOverride) {
   let provider,session,origin,turn,usage=false
-  const inputs=new Map()
+  const inputs=new Map(),aliases=new Map()
   function identify(tool,id,mode) {
     if(typeof id!=='string'||!id||id.length>512)invalid()
     if(provider&&(provider!==tool||session!==id))invalid()
@@ -41,11 +44,16 @@ async function readSession(file,originOverride) {
     session=id
     if(mode)origin=origin&&origin!==mode?'unknown':mode
   }
-  function record(id,timestamp) {
+  function record(id,timestamp,item) {
     if(typeof id!=='string'||!id||id.length>512)invalid()
     const day=utcDay(timestamp)
     if(inputs.has(id)&&inputs.get(id)!==day)invalid()
     inputs.set(id,day)
+    if(item!=null&&item!==id) {
+      if(typeof item!=='string'||!item||item.length>512)invalid()
+      if(!aliases.has(id))aliases.set(id,new Set())
+      aliases.get(id).add(item)
+    }
     if(inputs.size>8000)throw Error('Select a smaller session. The limit is 8,000 input turns per import.')
   }
   function line(text) {
@@ -70,7 +78,7 @@ async function readSession(file,originOverride) {
       if(p?.type==='task_complete'||p?.type==='turn_aborted')turn=null
       if(p?.type==='token_count')usage ||= hasUsage(p.info?.total_token_usage)
       if(p?.type==='user_message'||(p?.type==='item_completed'&&p.item?.type==='UserMessage'))
-        record(p.turn_id||turn||p.item?.id,row.timestamp)
+        record(p.turn_id||turn||p.item?.id,row.timestamp,p.item?.id)
     }
   }
   const reader=file.stream().getReader(),decoder=new TextDecoder()
@@ -86,22 +94,29 @@ async function readSession(file,originOverride) {
     }
   } finally { await reader.cancel() }
   if(!inputs.size)invalid()
-  return {provider,origin:originOverride||origin,usage,session:await digest(provider,'session',session),
-    inputs:await Promise.all(Array.from(inputs,async ([id,day])=>[await digest(provider,'input',id),day]))}
+  const keys=Array.from(inputs,([id,day])=>({day,ids:[id,...(aliases.get(id)||[])]}))
+  if(keys.reduce((n,r)=>n+r.ids.length,0)>16000)throw Error('Select a smaller session with fewer input IDs.')
+  const pairs=await Promise.all(keys.map(async ({day,ids})=>{
+    const [key,...other]=await Promise.all(ids.map(id=>digest(provider,'input',id)))
+    return [key,day,...other]
+  }))
+  return {provider,origin:originOverride||origin,usage,session:await digest(provider,'session',session),inputs:pairs}
 }
 
 export async function sessionSummary(files,originOverride='') {
   if(!files.length||files.length>100||Array.from(files).reduce((n,f)=>n+f.size,0)>256*1024*1024)
     throw Error('Select 1–100 JSONL files totaling at most 256 MB.')
   const sessions=[]
-  let size=0
+  let size=0,ids=0
   for(const file of files) {
     const session=await readSession(file,originOverride)
     size+=session.inputs.length
+    ids+=session.inputs.reduce((n,pair)=>n+pair.length-1,0)
+    if(ids>16000)throw Error('Select fewer files with fewer input IDs.')
     if(size>8000)throw Error('Select fewer files. The limit is 8,000 input turns per import.')
     sessions.push(session)
   }
-  return {version:1,sessions}
+  return {version:sessions.some(s=>s.provider==='codex')?2:1,sessions}
 }
 
 const origins={interactive:'Interactive',headless:'Headless',unknown:'Unknown',hatt:'HATT'}
@@ -133,20 +148,21 @@ export function createSessionImport({api,btn,esc,modal,section,select,names}) {
     if(!dialog?.open)return
     const result=await api('sessionPreview',{summary})
     if(!dialog.open||!form.isConnected)return
-    const {token,rows,added,known,conflicts,upgrades}=result
-    const submit=added?'Import '+count(added,'input'):upgrades?'Update coverage':''
+    const {token,rows,added,known,conflicts,upgrades,links}=result
+    const submit=added?'Import '+count(added,'input'):links?'Link input IDs':upgrades?'Update coverage':''
     modal('Review import',`${hidden('token',token)}
       <div class="panel importRows">${rows.map(r=>`<div><b>${source(r)}</b>
         <small>${r.added} new · ${r.known} repeated · ${r.conflicts} conflicting</small>
         ${r.added?`<small>New inputs · ${dates(r)} UTC</small>`:''}</div>`).join('')}</div>
       ${known?'<p>Repeated inputs are counted once.</p>':''}
       ${conflicts?'<p class="warn">Conflicting dates, session IDs or sources will be skipped.</p>':''}
+      ${links?'<p>Link matching Codex item and turn IDs locally to prevent duplicate counts.</p>':''}
       ${upgrades?`<p>Usage coverage will update for ${count(upgrades,'saved session')}.</p>`:''}
       ${submit?'<p>HATT saves hashed IDs, UTC dates, source and usage availability locally. Prompts, replies, filenames and token totals stay out of the summary.</p>':
         '<p>No changes to save.</p>'+btn('close','Close')}`,submit,'sessionImport')
   }
   function remove(row) {
-    modal('Remove imported sessions?',`${hidden('provider',row.provider)}${hidden('origin',row.origin)}${hidden('inputs',row.inputs)}
+    modal('Remove imported sessions?',`${hidden('provider',row.provider)}${hidden('origin',row.origin)}${hidden('inputs',row.inputs)}${hidden('version',row.version)}
       <p>Remove all ${count(row.inputs,'input')} from <b>${source(row)}</b> across all dates? The original files and HATT run history stay in place.</p>`,
       'Remove','sessionRemove')
   }

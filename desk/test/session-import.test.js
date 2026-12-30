@@ -46,7 +46,7 @@ test('Codex counts one input per turn across old and new event shapes, never too
   const {sessions:[legacy]}=await sessionSummary([file({...meta,payload:{id:'test-thread',source:'cli'}},
     event('task_started',{turn_id:'turn-1'}),event('user_message'))])
   assert.equal(legacy.origin,'interactive')
-  assert.deepEqual(legacy.inputs,row.inputs.slice(0,1))
+  assert.deepEqual(legacy.inputs,[row.inputs[0].slice(0,2)])
   assert.equal(legacy.usage,false)
 })
 

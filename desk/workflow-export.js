@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {closeSync,constants,fstatSync,lstatSync,openSync,readSync,realpathSync,writeFileSync} from 'node:fs'
+import {closeSync,constants,fstatSync,fsyncSync,linkSync,lstatSync,openSync,readSync,realpathSync,unlinkSync,writeFileSync} from 'node:fs'
 import path from 'node:path'
 import {requireThat,root,windows} from './process.js'
 import {workflowReview} from './workflow-review.js'
@@ -109,6 +109,26 @@ function matches(file,markdown) {
   } finally {closeSync(fd)}
 }
 
+// Publish only a complete snapshot. A hard link creates the final name
+// atomically and refuses to replace a file created after the preview.
+function publish(file,markdown) {
+  if(stat(file))return false
+  const temp=path.join(path.dirname(file),'.hatt-'+randomUUID()+'.tmp')
+  const fd=openSync(temp,'wx',0o600)
+  try {
+    try {
+      writeFileSync(fd,markdown)
+      fsyncSync(fd)
+    } finally {closeSync(fd)}
+    try { linkSync(temp,file) }
+    catch(error) {
+      if(error.code==='EEXIST')return false
+      throw error
+    }
+    return true
+  } finally {unlinkSync(temp)}
+}
+
 export class WorkflowExport {
   preview(desk) {
     const now=Date.now(),note=snapshot(desk,now)
@@ -125,19 +145,18 @@ export class WorkflowExport {
     const note=snapshot(desk,now)
     requireThat(note.markdown===pending.markdown,stale)
     const file=path.join(destination(folder,desk),note.name)
-    try {
-      writeFileSync(file,note.markdown,{flag:'wx',mode:0o600})
-    } catch(error) {
-      if(error.code!=='EEXIST')throw Error('Could not create the file. Check the folder and write permissions.')
-      try {
-        if(matches(file,note.markdown)){
-          this.pending=null
-          return {created:false}
-        }
-      } catch { /* Do not expose file names or contents in diagnostics. */ }
-      throw Error('A different file already exists. Choose another folder or move the existing note first.')
+    let created
+    try { created=publish(file,note.markdown) }
+    catch {
+      throw Error('Could not create the file. Choose a writable folder on a drive that supports hard links.')
+    }
+    if(!created) {
+      let same=false
+      try { same=matches(file,note.markdown) }
+      catch { /* Do not expose file names or contents in diagnostics. */ }
+      requireThat(same,'A different file already exists. Choose another folder or move the existing note first.')
     }
     this.pending=null
-    return {created:true}
+    return {created}
   }
 }

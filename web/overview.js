@@ -140,9 +140,18 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
       <div class="revisionLinks">${rows}</div></div>${coverage}`
   }
   function projectNames() {
-    const names=new Map()
-    for(const group of Map.groupBy(read().state.projects,p=>p.name).values()) {
-      group.forEach((p,i)=>names.set(p.id,p.name+(group.length>1?' ('+(i+1)+')':'')+(p.demo?' · Sample':'')))
+    const names=new Map(),used=new Set(['All real projects'])
+    for(const [name,group] of Map.groupBy(read().state.projects,p=>p.name)) {
+      let index=1
+      for(const p of group) {
+        const suffix=p.demo?' · Sample':''
+        let label=name+suffix
+        if(group.length>1||used.has(label)) {
+          do { label=name+' ('+(index++)+')'+suffix } while(used.has(label))
+        }
+        used.add(label)
+        names.set(p.id,label)
+      }
     }
     return names
   }

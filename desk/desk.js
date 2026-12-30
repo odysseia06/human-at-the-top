@@ -169,9 +169,29 @@ export class Desk {
     this.db.exec('COMMIT')
     this.witness = new Witness(this)
   }
-  save() {
-    this.state.seq++
-    this.db.prepare('INSERT OR REPLACE INTO desk VALUES(1,?)').run(JSON.stringify(this.state))
+  writeState(next) {
+    this.db.prepare('INSERT OR REPLACE INTO desk VALUES(1,?)').run(JSON.stringify(next))
+  }
+  save(state=this.state) {
+    const next={...state,seq:this.state.seq+1}
+    this.writeState(next)
+    Object.assign(this.state,next)
+  }
+  changeImports(input) {
+    // The summary rows and the sequence seen by other windows commit together.
+    const seq=this.state.seq+1
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result=input.action==='sessionImport'?this.imports.apply(input):this.imports.remove(input)
+      this.writeState({...this.state,seq})
+      this.db.exec('COMMIT')
+      this.state.seq=seq
+      this.imports.committed(input,result)
+      return result
+    } catch(error) {
+      if(this.db.isTransaction)this.db.exec('ROLLBACK')
+      throw error
+    }
   }
   async init() {
     if (this.state.projects.length) return
@@ -436,22 +456,20 @@ export class Desk {
     if(action==='learning')return learning(this,input)
     if(action==='importedSessions')return this.imports.list()
     if(action==='sessionPreview')return this.imports.preview(input.summary)
-    if(action==='sessionImport'||action==='sessionRemove') {
-      const result=action==='sessionImport'?this.imports.apply(input):this.imports.remove(input)
-      this.save()
-      return result
-    }
+    if(action==='sessionImport'||action==='sessionRemove')return this.changeImports(input)
     if(action==='corrections')return corrections(this.state,input)
     if(action==='correctionChoices')return correctionChoices(this.state,input)
     if(action==='saveCorrection'||action==='removeCorrection'){
-      changeCorrection(this.state,input)
-      this.save()
+      const next={...this.state}
+      changeCorrection(next,input)
+      this.save(next)
       return
     }
     if(action==='workflowTrials')return workflowTrials(this.state,input)
     if(['startWorkflowTrial','reviewWorkflowTrial','removeWorkflowTrial'].includes(action)){
-      changeWorkflowTrial(this.state,input)
-      this.save()
+      const next={...this.state}
+      changeWorkflowTrial(next,input)
+      this.save(next)
       return
     }
     if(action==='previewWorkflowExport')return this.workflowExport.preview(this)
@@ -595,6 +613,7 @@ export class Desk {
       return
     }
     this.locks.add(key)
+    let beforeRevision
     try {
       const editable = ['inbox','plan'].includes(item.status)
       if (['annotationSave','annotationReattach','annotationRemove','annotationMarkPlanRead'].includes(action)) {
@@ -642,6 +661,7 @@ export class Desk {
         const guidance=string(input.guidance||'',5000,!!selected)
         this.checkRun(p,item.config)
         await verifyRevision(p,r,input.head)
+        beforeRevision=structuredClone(item)
         round.ownerDecision=guidance || 'Revision requested with selected owner notes.'
         item.revisionNotes=selected?.text||''
         if(selected)recordAnnotationUse(selected.notes,'revision',r.head)
@@ -703,7 +723,15 @@ export class Desk {
       } else throw new Error('The item changed. Refresh before taking this action.')
     } finally {
       this.locks.delete(key)
-      this.save()
+      try { this.save() }
+      catch(error) {
+        // A later refresh or queue resume must never publish a rejected decision.
+        if(beforeRevision) {
+          for(const field of Object.keys(item))if(!Object.hasOwn(beforeRevision,field))delete item[field]
+          Object.assign(item,beforeRevision)
+        }
+        throw error
+      }
       this.pump(p)
     }
   }

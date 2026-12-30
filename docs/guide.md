@@ -377,7 +377,7 @@ Choose **Save progress only** to return later. **Tried**, **Kept**, **Dropped** 
 
 ### Export a workflow review
 
-In **Learning → All real projects**, choose **Export review**. Inspect the Markdown, enter the full path of an existing notes folder outside Git repositories, connected projects and HATT data, then choose **Save Markdown**. Nothing runs on a schedule. A quiet week offers no file.
+In **Learning → All real projects**, choose **Export review**. Inspect the Markdown, enter the full path of an existing notes folder outside Git repositories, connected projects and HATT data, then choose **Save Markdown**. HATT creates the complete file before publishing it, so the destination must support hard links. Nothing runs on a schedule. A quiet week offers no file.
 
 The review covers today so far and the previous six UTC dates, matching the date precision of imported sessions. This can differ from the rolling seven days on the Learning page. A recurring correction needs linked revisions on at least two distinct requests in the period. The review separates imported inputs by source. It includes trials that started, collected a request, finished collecting or received a verdict in that period. It omits project names, paths, identifiers, messages and draft text.
 
@@ -385,13 +385,15 @@ The preview expires after ten minutes, when another preview opens or if the summ
 
 ### Import local sessions
 
-In **Learning**, choose **All real projects** and **Import sessions**. Select individual JSONL session logs, usually under `~/.claude/projects` or `~/.codex/sessions`. Choose **Known HATT runs** separately for logs from HATT agents. The app never scans either folder for imports. A batch can contain up to 100 files, 256 MB and 8,000 input turns.
+In **Learning**, choose **All real projects** and **Import sessions**. Select individual JSONL session logs, usually under `~/.claude/projects` or `~/.codex/sessions`. Choose **Known HATT runs** separately for logs from HATT agents. The app never scans either folder for imports. A batch can contain up to 100 files, 256 MB, 8,000 input turns and 16,000 input IDs.
 
 **Preview** shows new, repeated and conflicting inputs by source. The app counts dated Claude Code user messages with IDs and Codex user input events with stable turn or item IDs. Tool results and assistant replies do not count. Logs that lack supported input records cannot be imported. The client mode can be interactive, headless or unknown. An interactive session alone cannot prove a person sent an input.
 
+When a Codex log reports both a turn ID and a message ID, HATT can link their hashes and count the input once across files. Choose **Link input IDs** if the preview offers only new links. If the IDs point to different saved inputs, HATT flags a conflict and leaves both intact.
+
 Only a versioned summary reaches the local worker. Confirming saves hashed session and input IDs, UTC days, provider, source and whether usage was reported in `desk.sqlite`. The summary excludes filenames, message text and token totals. Repeating an import adds only new inputs and can fill in missing usage coverage. Conflicts are skipped. A preview expires after ten minutes or when you preview another batch.
 
-The panel covers all imported dates. Each row shows how many sessions reported usage at least once. Imported records stay outside project results, revision counts, agent selection and subscription readings. **Remove** clears a provider and source across all dates after confirmation. It leaves original files and HATT runs intact.
+The panel covers all imported dates. Each row shows how many sessions reported usage at least once. Imported records stay outside project results, revision counts, agent selection and subscription readings. **Remove** clears a provider and source across all dates after confirmation. It leaves original files and HATT runs intact. If the source changes while the dialog is open, refresh Learning and confirm the current row.
 
 ### Monitor subscriptions
 

@@ -179,3 +179,26 @@ test('an imported input alone counts and expires at the next UTC date boundary',
   t.mock.timers.tick(12*3600000)
   assert.equal((await preview()).quiet,true)
 })
+
+test('an interrupted write publishes no partial note and leaves a clean retry',async t=>{
+  const {default:fs}=await import('node:fs')
+  const {syncBuiltinESMExports}=await import('node:module')
+  const {folder,preview,write}=fixture(t)
+  const note=await preview()
+  const save=fs.writeFileSync
+  const fault=t.mock.method(fs,'writeFileSync',(file,data,options)=>{
+    if(data!==note.markdown)return save(file,data,options)
+    save(file,data.slice(0,-35),options)
+    throw Error('partial write')
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(write(note.token),/create the file/)
+  } finally {
+    fault.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.deepEqual(readdirSync(folder),[])
+  assert.deepEqual(await write((await preview()).token),{created:true})
+  assert.equal(readFileSync(path.join(folder,note.name),'utf8'),note.markdown)
+})
