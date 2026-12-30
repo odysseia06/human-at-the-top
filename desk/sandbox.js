@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync, copyFileSync } from 'node:fs'
-import { git, root, requireThat, run } from './process.js'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync, copyFileSync } from 'node:fs'
+import { git, linux, root, requireThat, run } from './process.js'
 import { permitted } from './policy.js'
 
 export async function manifest(dir,policy,signal) {
@@ -33,7 +33,10 @@ export function readScoped(dir,name,policy,max=Infinity,tooLarge='Choose a small
     const opened=fstatSync(fd,{bigint:true})
     resolveFile(dir,name,policy)
     const current=lstatSync(file,{bigint:true})
-    requireThat(opened.isFile() && opened.nlink===1n && opened.ino===current.ino && opened.dev===current.dev,
+    // A second pathname lookup can race too. On Linux also check the path
+    // reported for the open descriptor itself, without following it again.
+    const atPath=!linux || readlinkSync('/proc/self/fd/'+fd,{encoding:'buffer'}).equals(Buffer.from(file))
+    requireThat(atPath && opened.isFile() && opened.nlink===1n && opened.ino===current.ino && opened.dev===current.dev,
       'Missing file, link, alias or special file. Use the path exactly as listed.')
     requireThat(opened.size<=max,tooLarge)
     // Read only the checked size, even if the file grows meanwhile.
