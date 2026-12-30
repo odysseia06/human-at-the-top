@@ -263,6 +263,12 @@ HATT groups duplicate findings and allows up to two automatic repair rounds. Rep
 
 HATT checks the target branch, target commit and reviewed checkout before accepting a revision and again when it starts. If they change while the revision waits in the queue, the decision still counts once. Inspect the checkout and start a fresh run.
 
+Open **Reviews → Since my revision** to compare the commit you asked to revise with the latest commit in the same run. The comparison includes later automatic repairs. Asking for another revision moves the starting point to that reviewed commit. A fresh run starts a separate history.
+
+Review your guidance, the original wording of each note you sent, and the current check and verdicts. When you sent line notes, expand **Changed files without a selected note** to inspect other files touched by the revision. You decide whether each concern was addressed. This read-only view never updates notes or approves a merge.
+
+Choose **Full patch** for the complete change from the original base and to add notes. **Review & merge** always shows the full patch. If a comparison is unavailable or truncated, HATT says so.
+
 ### Review and recovery
 
 In **Project defaults**, enter one approved architecture rule per line. **Reviews** records findings against the commit, who raised them, the evidence and how each round ended.

@@ -21,6 +21,7 @@
 
 ### Review and merge
 
+- Compare the latest patch with the commit you asked to revise in **Reviews → Since my revision**. See your original feedback, changes in other files and the check and verdicts for the current commit.
 - Preview a weekly Markdown review in Learning and save counts and trial verdicts outside Git repositories. Existing notes stay untouched.
 - Track one workflow trial in Learning. Compare earlier and new requests, mark repeated corrections and record a verdict without changing agent settings.
 - Link owner revisions about the same requirement in Learning. Two distinct requests unlock a local instruction or regression check with links to the evidence.

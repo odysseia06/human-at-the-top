@@ -143,6 +143,14 @@ code,pre{font: .88rem/1.6 var(--mono)}
 pre{white-space:pre-wrap;overflow:auto;max-height:60vh;background:#f1f3ef;border-radius:8px;padding:12px;overflow-wrap:anywhere}
 .diff{white-space:pre;max-height:67vh;tab-size:4}
 .diff span{display:inline-block;min-width:100%;padding:0 6px}
+.revisionCompare .meta{margin:3px 0 16px;row-gap:3px}
+.revisionRequest{border-left:3px solid var(--blue);padding:2px 0 2px 13px;margin-bottom:15px}
+.revisionRequest b{color:var(--blue);font-size:.88rem}
+.revisionRequest .prose{margin:3px 0 0}
+.revisionCompare article{padding:12px 0}
+.revisionCompare details{padding:12px 0}
+.revisionCompare article details{border:0;padding:0;color:var(--muted);font-size:.9rem}
+.revisionCompare .diff{max-height:44vh}
 .plus{color:#085733;background:#d9f4e4}.minus{color:#92231b;background:#ffe3df}.hunk{color:#204e93;background:#e0eafa}
 .warn,.info{white-space:pre-wrap;background:#fff0e6;color:#973710;padding:12px 15px;border-radius:8px;margin:14px 0}
 .info{color:#365177;background:#eaf0fb}

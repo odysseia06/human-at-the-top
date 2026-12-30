@@ -4,6 +4,12 @@ import {icon} from './icons.js'
 export const checkStatus=check=>!check?'No result':check.status!=='error'?check.status:
   ({timeout:'timed out',stopped:'stopped'})[check.cause] || 'could not run'
 
+export function currentReview(run) {
+  const reviews=run.reviews.filter(v=>v.head===run.head)
+  return {check:run.checks.findLast(c=>c.head===run.head),reviews,
+    missing:['planner','reviewer'].filter(role=>!reviews.some(v=>v.role===role))}
+}
+
 export function reviewEvent(events, review) {
   if(review.spawnId)return events.find(e=>e.spawnId===review.spawnId)
   // Older verdicts predate session IDs. Only link an unambiguous recorded reply.
@@ -32,6 +38,34 @@ export function verdict(run) {
 }
 
 export function createEvidence({esc,btn,nav,short}) {
+  const patch = text => `<pre class="diff">${text.split('\n').map(line=>`<span class="${line.startsWith('+')?'plus':line.startsWith('-')?'minus':line.startsWith('@@')?'hunk':''}">${esc(line)}</span>`).join('\n')}</pre>`
+  function revision(project,item,data) {
+    const run=item.run
+    if(!data || !run || project.id!==data.project || item.id!==data.item ||
+       run.id!==data.run || run.head!==data.head)return ''
+    const {from,head,notes=[],otherFiles}=data
+    if(from && from!==run.rounds.findLast(r=>r.ownerDecision)?.head)return ''
+    const {check,reviews,missing}=currentReview(run)
+    const verdicts=reviews.some(v=>v.verdict==='changes')?'Changes requested':
+      missing.length?`${2-missing.length} of 2 verdicts`:'Both reviewers approved'
+    const range=from ? `<div class="meta"><code>${short(from)}${data.pending?'':' → '+short(head)}</code>
+      ${data.pending?'Revision requested':`<span>${check?'Check ':''}${esc(checkStatus(check))}</span><span>${verdicts}</span>`}</div>` : ''
+    const files=otherFiles===null ? '<p>Could not list files without a selected note.</p>'
+      : otherFiles?.length ? `<details><summary>Changed files without a selected note (${otherFiles.length})</summary>
+        <ul>${otherFiles.map(file=>`<li><code>${esc(file)}</code></li>`).join('')}</ul></details>` : ''
+    const change=data.unavailable ? `<p class="warn">${esc(data.unavailable)}</p>`
+      : data.pending ? '<p>No new commit since your request.</p>'
+      : data.patch || data.clipped ? `${files}${data.clipped?'<p class="warn">The diff was truncated. Some changes may be missing.</p>':''}${patch(data.patch)}`
+      : '<p>No net changes between these commits.</p>'
+    return `<section class="revisionCompare">
+      <div class="spread wrap"><h2>Since my revision</h2>${nav('item/'+item.id+'/diff','Full patch','code','button small')}</div>
+      ${range}
+      ${data.guidance?`<div class="revisionRequest"><b>Your request</b><div class="prose">${esc(data.guidance)}</div></div>`:''}
+      ${notes.map(n=>`<article><code>${esc(n.location)}</code><div class="prose">${esc(n.body)}</div>
+        <details><summary>Original lines</summary><pre>${esc(n.excerpt)}</pre></details></article>`).join('')}
+      ${change}
+    </section>`
+  }
   const history=new Map()
   let active,selected,record,timer
   const lines=file=>file.lines.map(l=>`<div class="${l.added?'added':''}"><small>${l.number} ${l.added?'+':' '}</small><code>${esc(l.text)}</code></div>`).join('')
@@ -115,5 +149,5 @@ export function createEvidence({esc,btn,nav,short}) {
       <p>${file.lines.filter(l=>l.added&&l.assertion).length} added lines with assertion markers</p>
       <div class="testLines">${lines(file)}</div></article>`).join('')||'<p>No test additions recognized in the visible patch. Inspect the changes and the check output.</p>'}`}</div>`
   }
-  return {render,display,action}
+  return {render,display,action,revision,patch}
 }

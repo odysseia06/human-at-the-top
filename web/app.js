@@ -5,7 +5,7 @@ import {trialInput} from './workflow-trials.js'
 import {filterCorrections} from './corrections.js'
 import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
-import {checkStatus,createEvidence,reviewEvent} from './evidence.js'
+import {checkStatus,createEvidence,currentReview,reviewEvent} from './evidence.js'
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {createPlaytests} from './playtests.js'
@@ -25,7 +25,7 @@ const age = time => {
 const when = t => `<time title="${esc(new Date(t).toLocaleString())}">${age(t)}</time>`
 const labels = {board:'Board',chat:'Conversations',routes:'Routes',time:'Timeline',tests:'Tests',overview:'All projects',desk:'Decisions',work:'All work',catch:'Catch Up',roles:'Agents',learning:'Learning',usage:'Subscriptions'}
 const desktop=window.__TAURI__?.core
-let testData, annotationData, shipmentData
+let testData, annotationData, shipmentData, revisionData
 app.classList.toggle('compact',localStorage.getItem('hatt-compact')==='yes')
 const roles = {planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst',check:'Local check',owner:'You',system:'Run queue'}
 const states = {
@@ -210,7 +210,6 @@ function author(event) {
   if (!event?.spawnId || !event.agent) return ''
   return `<a class="author" href="#roles/log/${event.spawnId}">${face(event.agent)}${esc(event.agent)}</a>`
 }
-const showPatch = () => `<pre class="diff">${patch.split('\n').map(line=>`<span class="${line.startsWith('+')?'plus':line.startsWith('-')?'minus':line.startsWith('@@')?'hunk':''}">${esc(line)}</span>`).join('\n')}</pre>`
 function formatEvent(e) {
   let text = e.reply || e.text
   try {
@@ -225,13 +224,15 @@ function formatEvent(e) {
 function runEvidence(i) {
   const r=i.run
   if (!r) return ''
-  const latest=r.checks.at(-1)
-  return `${section('Review evidence')}<div class="meta"><code>${short(r.base)}..${short(r.head)}</code> into ${esc(r.branch)} · ${r.round} of ${r.limit??i.config.repairs} fixes</div>
-    ${r.reviews.filter(v=>v.head===r.head).map(v=>`<article class="message"><div class="meta">
+  const {check:latest,reviews,missing}=currentReview(r)
+  return `${evidence.revision(p,i,revisionData)}
+    ${section('Review evidence')}<div class="meta"><code>${short(r.base)}..${short(r.head)}</code> into ${esc(r.branch)} · ${r.round} of ${r.limit??i.config.repairs} fixes</div>
+    ${reviews.map(v=>`<article class="message"><div class="meta">
       ${author(reviewEvent(i.events,v))}<b>${roles[v.role]}</b>
       <span class="tag ${v.verdict==='approve'?'green':'red'}">${v.verdict==='approve'?'Approved':'Changes requested'}</span></div>
       <p>${esc(v.summary)}</p>${v.findings.map(f=>warn(f)).join('')}</article>`).join('')}
-    ${latest ? `<details><summary>Local check · ${esc(checkStatus(latest))}${latest.seconds==null?'':' · '+latest.seconds.toFixed(1)+'s'} · ${short(latest.head)}</summary><pre>${esc(latest.output)}</pre></details>`:''}
+    ${missing.map(role=>`<p>${roles[role]} · No verdict for this commit</p>`).join('')}
+    ${latest ? `<details><summary>Local check · ${esc(checkStatus(latest))}${latest.seconds==null?'':' · '+latest.seconds.toFixed(1)+'s'} · ${short(latest.head)}</summary><pre>${esc(latest.output)}</pre></details>`:'<p>Local check · No result for this commit</p>'}
     <p>Remote CI unknown. ${i.config.check.length?'Required command on this run':'No local check configured.'}</p>
     ${i.config.check.length?`<code>${esc(JSON.stringify(i.config.check))}</code>`:''}
     <p class="path">Worker clone<br>${esc(r.dir)}</p>${globalView.rounds(i)}`
@@ -355,6 +356,9 @@ async function refresh() {
       tab=['inbox','plan'].includes(i.status)?'plan':'activity'
     const context=['plan','diff'].includes(tab)?await api('annotationContext',{id:i.id,target:tab}):null
     if(version!==loading)return
+    const comparison=tab==='review'?await api('revisionComparison',{id:i.id}):null
+    if(version!==loading)return
+    revisionData=comparison
     annotationData=context
     annotations.setContext(context)
   }
@@ -533,7 +537,7 @@ async function action(el) {
       return modal('Review local merge',`<b>${esc(i.title)}</b><p>Fast-forward <b>${esc(r.branch)}</b> in ${esc(p.path)} from <code>${short(r.base)}</code> to <code>${short(r.head)}</code>. Nothing will be pushed.</p>
       ${r.checks.at(-1).status==='missing'?'<label class="accept"><input type="checkbox" name="acceptMissing" required>I accept that no local check was configured.</label>':'<span class="green">Local check passed</span>'}
       <p>Both reviewers approved this commit. Remote CI unknown.</p>
-      ${i.slices.filter(s=>!s.shipped).length===1?'<label class="accept"><input type="checkbox" name="tryout">Add a playtest to All projects after merging</label>':''}${showPatch()}`,'Merge locally','merge',true)
+      ${i.slices.filter(s=>!s.shipped).length===1?'<label class="accept"><input type="checkbox" name="tryout">Add a playtest to All projects after merging</label>':''}${evidence.patch(patch)}`,'Merge locally','merge',true)
     }
     case 'inspect': {
       const {base,head}=i.slices[index].shipped

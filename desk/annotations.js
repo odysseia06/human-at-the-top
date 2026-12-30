@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { requireThat, run, string } from './process.js'
+import { git, requireThat, run, string } from './process.js'
 
 const limit = 2000
 const gitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
@@ -113,20 +113,70 @@ function patchRows(patch) {
   })
 }
 
-async function readPatch(p, view) {
+async function readPatchText(p, view, checkAncestry=false) {
   const args = ['--no-pager','-c','core.quotePath=true','-c','diff.suppressBlankEmpty=false','diff','--no-color','--no-ext-diff',
     '--no-textconv','--src-prefix=a/','--dst-prefix=b/','--output-indicator-new=+',
     '--output-indicator-old=-','--output-indicator-context= ','--unified=3','--stat','-p',view.base,view.head,'--']
   for(const dir of new Set([view.dir,p.path].filter(Boolean))) {
     try {
+      if(checkAncestry) await git(dir,['merge-base','--is-ancestor',view.base,view.head])
       const patch = await run(dir,'git',args,{max:2**20,clip:true})
       const clipped = patch.endsWith('\n[output truncated]')
       // Omit the potentially incomplete final line from the selectable portion.
       const visible = clipped ? patch.slice(0,patch.lastIndexOf('\n',patch.lastIndexOf('\n')-1)) : patch
-      return {dir,rows:patchRows(visible),clipped}
+      return {dir,patch:visible,clipped}
     } catch { /* a merged patch may still be in the target checkout */ }
   }
   throw Error('The original checkout or committed patch is unavailable.')
+}
+
+async function readPatch(p,view) {
+  const {dir,patch,clipped}=await readPatchText(p,view)
+  return {dir,rows:patchRows(patch),clipped}
+}
+
+// The last owner decision stays the baseline through subsequent automatic repairs.
+// Never take a checkout or either endpoint from the caller.
+export async function revisionComparison(p,item) {
+  const task=item.run
+  if(!task)return null
+  const round=task.rounds?.findLast(r=>r.ownerDecision)
+  const context={project:p.id,item:item.id,run:task.id,head:task.head}
+  if(!round)return item.events?.some(e=>e.role==='owner' && e.revision)
+    ? {...context,unavailable:'Your last revision was in an earlier run. Only changes within one run can be compared.'}
+    : null
+  const from=round.head, head=task.head
+  if(!gitId.test(from)||!gitId.test(head))
+    return {...context,unavailable:'The recorded revision is missing a commit ID.'}
+
+  // A note can be edited, moved or archived after it was sent. Use its saved copy.
+  const notes=[]
+  const key=runKey(task)
+  for(const note of notesFor(item)) {
+    if(note.project!==p.id || note.request!==item.id)continue
+    for(const {kind,reference,anchor,body} of note.uses) {
+      if(kind==='revision' && reference===from && anchor.kind==='diff' &&
+        anchor.run===key && anchor.base===task.base && anchor.head===from)
+        notes.push({file:anchor.file,location:describeAnchor(anchor),excerpt:anchor.excerpt,body})
+    }
+  }
+  const data={...context,from,guidance:round.ownerDecision,notes}
+  if(from===head)return {...data,pending:true}
+  let diff
+  try {
+    diff=await readPatchText(p,{dir:task.dir,base:from,head},true)
+  } catch {
+    return {...data,unavailable:'The revision commits are unavailable or no longer share the recorded history.'}
+  }
+  const result={...data,patch:diff.patch,clipped:diff.clipped}
+  if(notes.length) {
+    const named=new Set(notes.map(n=>n.file))
+    try {
+      const paths=await git(diff.dir,['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',from,head,'--'])
+      result.otherFiles=paths.split('\0').filter(file=>file&&!named.has(file))
+    } catch { result.otherFiles=null }
+  }
+  return result
 }
 
 export async function annotationContext(p,item,{target}) {

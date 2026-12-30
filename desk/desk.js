@@ -31,7 +31,7 @@ import {shipmentCoverage} from './shipment.js'
 import {projectDecisions,inspectDecision,createDecisionFollowup} from './decisions.js'
 import {seedPlaytests,mutatePlaytest} from './playtests.js'
 import {applyPlan,markPlanRead,planRevision,annotationContext,mutateAnnotation,annotationSuggestion,selectedAnnotations,
-  recordAnnotationUse,annotationFollowup} from './annotations.js'
+  recordAnnotationUse,annotationFollowup,revisionComparison} from './annotations.js'
 import {followUp} from './convergence.js'
 import { Witness } from './witness.js'
 
@@ -616,6 +616,7 @@ export class Desk {
     if(action==='decisionDiagnostic')return inspectDecision(this,p,item,input)
     if(action==='decisionFollowup')return createDecisionFollowup(this,p,item,input,capture)
     if (action==='annotationContext') return annotationContext(p,item,input)
+    if (action==='revisionComparison') return revisionComparison(p,item)
     if (action==='annotationSuggestion') return annotationSuggestion(p,item,input)
     if (action==='checkReviewRetry') return checkReviewRetry(this,p,item,input)
     if (action === 'testEvidence') return testEvidence(p,item)
