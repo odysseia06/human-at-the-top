@@ -321,6 +321,16 @@ Each merged slice adds its approved criterion to **Playtests**. Split a combined
 
 Trace a commit to the original request, review decisions and outstanding questions.
 
+### Return to a project
+
+Open **Catch Up → Return brief** for the last recorded owner decision and the oldest open question. Decisions include approvals, revisions, retries, closing or reopening a request and merges. Older projects may only have records for merges and revisions. **Original brief** takes you back to the question’s context.
+
+With a reading checkpoint, see the latest two commit subjects through local `HEAD`. When HATT can match a complete shipped slice, it shows one example with an approved criterion and any linked result or gap. Partial and unmatched changes are counted separately. A missing checkpoint or unverifiable range leaves the comparison unavailable.
+
+Expand **Code** or **Test** to inspect a committed diff from that slice, or from the checkpoint range when no complete slice matches. HATT picks one example of each by filename and limits each excerpt to 16,000 bytes. Source alone cannot tell you which tests ran. Check the displayed commit before using a result.
+
+Question references keep their original lines. HATT flags changed files, Git-detected renames and missing paths. If Git cannot recognize a move, the old path may appear missing. Opening the view makes no agent call, creates no Change Brief and leaves your checkpoint and approvals unchanged.
+
 ### Inspect a merged change
 
 Open **Request & plan** on a merged request and choose **Inspect** beside the commit ID. Expand a review round to see each reviewer’s verdict and findings.

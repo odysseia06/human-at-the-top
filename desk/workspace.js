@@ -19,7 +19,7 @@ export function workspace(desk) {
   })
 }
 
-const testFile=/(?:^|[./_-])(?:specs?|tests?|__tests__|testing|testcases)(?:[./_-]|$)|(?:Test|Tests|Spec)\.\w+$/
+export const testFile=/(?:^|[./_-])(?:specs?|tests?|__tests__|testing|testcases)(?:[./_-]|$)|(?:Test|Tests|Spec)\.\w+$/
 const assertion=/\b(?:assert\w*|expect|should|require|verify|check)\b/i
 const testName=/\b(?:it|test|describe|specify)\s*\(\s*['"`]([^'"`]+)|\b(?:fn|def|func|function|void)\s+((?:test|Test)\w*)/
 

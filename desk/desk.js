@@ -28,6 +28,7 @@ import {revisionReasons,workflowReview} from './workflow-review.js'
 import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
 import {shipmentCoverage} from './shipment.js'
+import {returnBrief} from './return-brief.js'
 import {criterionRecord,criterionView} from './criteria.js'
 import {projectDecisions,inspectDecision,createDecisionFollowup} from './decisions.js'
 import {seedPlaytests,mutatePlaytest} from './playtests.js'
@@ -340,7 +341,7 @@ export class Desk {
       applyPlan(item,{design:task,slices:[{title,criteria:task}]})
       item.slices[0].id=randomUUID()
       Object.assign(item,{status:'queued',config,implementationId:randomUUID(),approvedProjectSettings:reviewSettings(p),approvedPlanRevision:item.planRevision})
-      event(item,'owner','Approved a single implementation task with independent review.')
+      event(item,'owner','Approved a single implementation task with independent review.',{decision:'approve'})
       this.save()
       this.pump(p)
       return {item:item.id}
@@ -568,6 +569,7 @@ export class Desk {
       return
     }
     if (action === 'history') return this.history.read(p)
+    if (action === 'returnBrief') return returnBrief(p,await this.history.read(p))
     if (action === 'shipmentCoverage') return shipmentCoverage(p,await this.history.brief(p,input.brief))
     if (action === 'commits') return commits(p, input.query)
     if (action === 'pr') return pullRequest(p, input.number)
@@ -687,7 +689,7 @@ export class Desk {
         markPlanRead(item,approvedPlanRevision)
         Object.assign(item,{status:'queued',config,error:'',implementationId:randomUUID(),approvedProjectSettings:reviewSettings(p),approvedPlanRevision})
         for(const slice of item.slices)slice.id??=randomUUID()
-        event(item,'owner','Approved the plan and run settings.')
+        event(item,'owner','Approved the plan and run settings.',{decision:'approve'})
       } else if(action==='resolveReview' && ['blocked','ready'].includes(item.status)) {
         const r=item.run,round=r?.rounds?.at(-1)
         const decision=projectDecisions(this,p,{includeProviderLimits:false}).items.get(item.id)
@@ -706,7 +708,7 @@ export class Desk {
         if(selected)recordAnnotationUse(selected.notes,'revision',r.head)
         Object.assign(item,{status:'queued',stage:'',guidance,error:'',resume:{head:r.head,guidance}})
         const revision=round.id?{roundId:round.id,workerId:round.workerId,reason}:undefined
-        event(item,'owner','Requested a revision of the reviewed patch.'+(guidance?' '+guidance:''),{revision})
+        event(item,'owner','Requested a revision of the reviewed patch.'+(guidance?' '+guidance:''),{revision,decision:'revision'})
       } else if (action === 'retry' && item.slices.length && ['cancelled','blocked','ready'].includes(item.status)) {
         const config=this.assignment(p,input)
         item.guidance = string(input.guidance || '', 5000, true)
@@ -716,18 +718,19 @@ export class Desk {
         if (item.run) event(item,'system','Prior checkout retained at ' + item.run.dir, {head:item.run.head})
         Object.assign(item, { status:'queued', stage:'', run:null, resume:null,config, error:'',implementationId:randomUUID(),
           approvedProjectSettings:reviewSettings(p) })
-        event(item,'owner','Approved a new run. ' + item.guidance)
+        event(item,'owner','Approved a new run. ' + item.guidance,{decision:'retry'})
       } else if (action === 'cancel' && ['plan','inbox','ready','queued','blocked'].includes(item.status)) {
         const retry=item.run?.reviewRounds?.at(-1)?.retry
         if(retry?.status==='queued')retry.status='cancelled'
         item.status = 'cancelled'
         item.stage = ''
-        event(item,'owner','Closed without merging further changes.')
+        event(item,'owner','Closed without merging further changes.',{decision:'close'})
       } else if (action === 'reopen' && item.status === 'cancelled' && !item.slices.some(s => s.shipped)) {
         delete item.interruptedMerge
         if(item.run)event(item,'system','Prior checkout retained at '+item.run.dir,{head:item.run.head})
         delete item.revisionNotes
         Object.assign(item, { status:item.slices.length ? 'plan' : 'inbox', error:'', run:null, resume:null, guidance:'' })
+        event(item,'owner','Reopened the request.',{decision:'reopen'})
       } else if(action==='playtestRow' && item.slices.some(s=>s.shipped)) {
         const {changed,test}=mutatePlaytest(p,item,input,capture)
         if(changed)event(item,'owner',input.mode==='split'?'Split playtest criterion':'Playtest · '+test.status,{head:test.head})

@@ -10,6 +10,7 @@ import {renderTestResults} from './test-results.js'
 import {archivedCriteria,criterionInput,linkCriterion,renderCriteria} from './criteria.js'
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
+import {renderReturnBrief} from './return-brief.js'
 import {createPlaytests} from './playtests.js'
 import {createDecisions} from './decisions.js'
 import {createWitness} from './witness.js'
@@ -27,7 +28,7 @@ const age = time => {
 const when = t => `<time title="${esc(new Date(t).toLocaleString())}">${age(t)}</time>`
 const labels = {board:'Board',chat:'Conversations',routes:'Routes',time:'Timeline',tests:'Tests',overview:'All projects',desk:'Decisions',work:'All work',catch:'Catch Up',roles:'Agents',learning:'Learning',usage:'Subscriptions'}
 const desktop=window.__TAURI__?.core
-let testData, annotationData, shipmentData, revisionData
+let testData, annotationData, shipmentData, revisionData, returnData
 app.classList.toggle('compact',localStorage.getItem('hatt-compact')==='yes')
 const roles = {planner:'Orchestrator',worker:'Implementer',reviewer:'Reviewer',reader:'Analyst',check:'Local check',owner:'You',system:'Run queue'}
 const states = {
@@ -296,10 +297,13 @@ function briefLink(b) {
   return `<a href="#brief/${b.id}" class="commit"><code>${short(b.head)}</code><b>${esc(b.groups[0]?.title || 'No changes')}</b><small>${b.groups.filter(g=>g.understood).length}/${b.groups.length} understood${b.mode==='factual'?'':' · Assisted'}</small>${icon('next',15)}</a>`
 }
 function history() {
+  if(param==='return')return heading('Return brief',nav('catch','Catch Up','back','subtle'))+
+    renderReturnBrief(returnData,{esc,short,when,nav})
   const cp=hist.checkout.checkpoint
   const deferred=hist.briefs.filter(b=>p.deferred.includes(b.id))
   return `${heading('Catch Up',btn('compare','Compare revisions','branch','primary'))}
-    <div class="spread wrap"><div class="meta">${icon('check')} ${cp?'Understood through '+short(cp):'No checkpoint yet'}</div>${cp?btn('latest','Since checkpoint','catch'):''}</div>
+    <div class="spread wrap"><div class="meta">${icon('check')} ${cp?'Understood through '+short(cp):'No checkpoint yet'}</div>
+      <div class="actions">${nav('catch/return','Return brief','book','button')}${cp?btn('latest','Since checkpoint','catch'):''}</div></div>
     ${questions()}${deferred.length?section('Deferred')+deferred.map(briefLink).join(''):''}
     ${hist.briefs.length?section('Change Briefs')+`<div class="scroll">${hist.briefs.slice().reverse().map(briefLink).join('')}</div>`:''}
     ${section('Committed changes',p.demo?'':btn('pr','Merged PR','merge','small'))}
@@ -377,11 +381,15 @@ async function refresh() {
     if(!matchesRun(p,i,data))return refresh()
     testData=data
   }
-  if(page==='catch'||page==='brief') {
+  if(page==='catch' && param==='return') {
+    const data=await api('returnBrief')
+    if(version!==loading || route!==location.hash || data.project!==p.id)return
+    returnData=data
+  } else if(page==='catch'||page==='brief') {
     const historyData=await api('history')
     if(version!==loading)return
     hist=historyData
-    if(page==='brief' && !currentBrief()) page='catch'
+    if(page==='brief' && !currentBrief()) { page='catch';param='' }
     if(page==='brief') {
       const data=await api('shipmentCoverage',{brief:param})
       if(version!==loading)return

@@ -253,3 +253,14 @@ h1.spawnAgent{--size:48px}
   .kanban section{flex:0 0 82%;scroll-snap-align:start}
   .threadBody .tabs{flex-wrap:wrap}
 }
+
+.returnBrief{overflow-wrap:anywhere}
+.returnBrief>div.meta{margin-bottom:16px}
+.returnBrief article{display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+.returnBrief h2{margin:0 0 3px}
+.returnBrief .subtle{white-space:normal;min-width:0}
+.returnBrief .returnResult{border-left:3px solid var(--blue);padding-left:10px}
+.returnBrief .returnFlag{color:var(--amber)}
+.returnBrief .returnLog{margin:4px 0}
+.returnBrief details{padding:6px 0 0}
+.returnBrief pre{margin-top:8px}
