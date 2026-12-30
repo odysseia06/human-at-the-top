@@ -12,6 +12,7 @@ import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {renderReturnBrief} from './return-brief.js'
 import {createExplore} from './explore.js'
+import {createHandoff} from './github-handoff.js'
 import {createPlaytests} from './playtests.js'
 import {createDecisions} from './decisions.js'
 import {createWitness} from './witness.js'
@@ -84,6 +85,8 @@ function modal(title, body, submit='', name='', large=false) {
 }
 const roster=createAgents({esc,nav,btn,section,field,area,select,when,empty,modal,notice,api,read:()=>({p,state,param,tab}),go,refresh,heading,warn})
 const decisions=createDecisions({esc,btn,modal,api,notice,go,nav})
+const handoff=createHandoff({api,btn,modal,area,esc,dialog,
+  read:()=>({project:p.id,item:current(),route:location.hash,version:loading})})
 const globalView=createOverview({esc,nav,btn,section,area,select,when,empty,modal,notice,api,read:()=>({p,state}),go,refresh,heading,warn,decisions})
 function go(route) {
   if (location.hash !== '#'+route) location.hash=route
@@ -251,6 +254,7 @@ function itemPage(i) {
     i.status==='plan' && btn('approve','Approve & queue','running','primary'),
     editable && !p.demo && btn('edit',i.design?'Edit plan':'Plan manually','edit'),
     i.status==='ready' && btn('merge','Review & merge','merge','primary'),
+    i.status==='ready' && !p.demo && btn('githubHandoff','GitHub handoff'),
     i.reviewRetryView?.token && btn('retryReview','Retry independent review','running','primary'),
     i.decision?.canResolveReview &&
       btn('resolveReview',i.status==='ready'?'Request revision':'Give a decision','chat',i.status==='ready'?'':'primary'),
@@ -272,7 +276,13 @@ function itemPage(i) {
     ${i.explorationId?nav('explore/'+i.explorationId,'View exploration','idea','subtle'):''}
     ${annotations.renderPlan(annotationData,{
       exportButton:!p.demo && p.config.vault && i.slices.length ? btn('export','Save to Obsidian','book','small'):'',
-      inspectSlice:index=>i.slices[index]?.shipped?btn('inspect','Inspect '+short(i.slices[index].shipped.head),'catch','small',`data-index="${index}"`):''
+      inspectSlice:index=>{
+        const saved=i.slices[index]?.shipped
+        if(!saved)return ''
+        const data=`data-index="${index}"`
+        return `<div class="actions">${btn('inspect','Inspect '+short(saved.head),'catch','small',data)}
+          ${!p.demo && saved.evidence?btn('githubHandoff','GitHub handoff','','small',data):''}</div>`
+      }
     })}
     ${archivedCriteria(i.criteriaView?.archived,{esc,short})}
     ${editable && !p.demo?section('Discuss with the orchestrator')+i.events.filter(e=>e.reply||e.role==='owner').map(formatEvent).join('')+btn('discuss','Discuss & revise','chat'):''}`
@@ -479,6 +489,8 @@ async function action(el) {
       }
       return action({dataset:{do:'new'}})
     case 'close': return dialog.close()
+    case 'githubHandoff':return handoff.open(index)
+    case 'copyHandoff':case 'checkGithub':return handoff.action(el)
     case 'criterionLink':return linkCriterion(el,i,{modal,select,field,area,esc,short})
     case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
     case 'editCorrection':case 'deleteCorrection':case 'copyCorrection':
@@ -600,6 +612,7 @@ async function action(el) {
 }
 
 async function submit(form) {
+  if(form.id==='githubHandoff')return
   const data=new FormData(form), values=Object.fromEntries(data), op=form.getAttribute('id')
   const i=current()
   let dest, result

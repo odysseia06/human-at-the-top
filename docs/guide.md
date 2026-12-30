@@ -321,7 +321,17 @@ Approve a local merge, record manual test results and open follow-up requests.
 
 Choose **Review & merge** for the final diff. Review the check output and both verdicts for the commit, then choose **Merge locally**.
 
-HATT verifies the clean target branch and worker head again, then fast-forwards locally. Switching requests while the preview loads invalidates that preview. Open **Review & merge** again on the intended request. HATT never pushes a branch or opens a PR. A changed target requires a new run. Remote CI, branch protection and deployment are outside this workflow.
+HATT verifies the clean target branch and worker head again, then fast-forwards locally. Switching requests while the preview loads invalidates that preview. Open **Review & merge** again on the intended request. HATT never pushes a branch or opens a PR. A changed target requires a new run. Remote checks have no effect on local approval.
+
+### GitHub handoff
+
+Choose **GitHub handoff** beside **Review & merge**, or open **Request & plan** and choose it on a merged slice. The preview uses the exact reviewed commit and its saved check. A newer local HEAD can contain more work.
+
+The preview starts offline. Inspect the `origin` push destination, commits, author and committer addresses and paths touched across those commits, including files later removed. The cached target branch can be stale. If HATT cannot compare that base locally, it labels the reviewed range separately. Inspection covers up to 100 commits per range and requires the Git objects locally. Check the full diff and history yourself before sharing.
+
+**Check GitHub** uses an authenticated [GitHub CLI](https://cli.github.com/manual/gh_api) to read visibility and the target branch on GitHub.com. This requires one supported HTTPS or SSH origin push URL without embedded credentials. Enter a PR number to include the PR state, base, head and up to 50 checks. A different head or unavailable CI cannot confirm the reviewed commit. These results are a snapshot. HATT does not evaluate branch protection.
+
+Edit the **PR description** and choose **Copy description**. The initial text includes the reviewed commit and local check summary with skips when known. Write your own public summary. HATT leaves out request text, logs, test names, addresses and paths. Closing the dialog discards edits. Publish separately when ready.
 
 ### Record a playtest
 

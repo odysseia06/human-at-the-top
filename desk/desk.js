@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { checkout, changes, requireThat, revision, string, executable, git } from './process.js'
 import { defaults, invoke, object, plan, prompts, settings } from './agents.js'
 import { History, commits, pullRequest } from './history.js'
+import {githubHandoff} from './github-handoff.js'
 import { examples, samplePlan, setupSample } from './sample.js'
 import { event, interruptedRepair, merge, now, runSlice, verifyRevision } from './workflow.js'
 import { createLibrary, entry, freeze, migrate, updateLibrary } from './roster.js'
@@ -631,6 +632,7 @@ export class Desk {
     if (action==='annotationSuggestion') return annotationSuggestion(p,item,input)
     if (action==='checkReviewRetry') return checkReviewRetry(this,p,item,input)
     if (action === 'testEvidence') return testEvidence(p,item)
+    if (action === 'githubHandoff') return githubHandoff(p,item,input)
     if ((action==='diff' || action==='merge') && input.base!==undefined) {
       const run=item.run
       requireThat(run && run.id===input.runId && run.base===input.base && run.head===input.head,

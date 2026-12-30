@@ -170,6 +170,17 @@ fieldset>.primary{margin-top:20px}
 .slice button{width:fit-content}
 dialog{width:min(530px,95vw);max-height:91vh;border:none;border-radius:14px;padding:0;box-shadow:0 22px 68px #111a1638;color:inherit}
 dialog.large{width:min(870px,95vw)}
+.handoffPreview,.handoffPR,.handoffRange{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
+.handoffPR,.handoffRange{border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.handoffRange details{border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+.handoffRange summary{cursor:pointer;font-weight:550}
+.handoffCommit,.handoffPath{display:block;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.handoffCommit span,.handoffPath{white-space:pre-wrap}
+.handoffCommit small{display:block}
+.handoffLookup{display:flex;flex-wrap:wrap;align-items:end;gap:10px;background:var(--soft);padding:14px;border-radius:10px}
+.handoffLookup label{flex:1;min-width:min(185px,100%)}
+.handoffLookup small{flex-basis:100%}
+#githubHandoff textarea{font:14px/1.5 var(--mono)}
 dialog[open]{animation:reveal .19s cubic-bezier(.2,.8,.25,1)}
 @keyframes reveal{from{transform:translateY(6px);opacity:.88;box-shadow:0 8px 18px #111a1628}}
 dialog::backdrop{background:#11181370}
