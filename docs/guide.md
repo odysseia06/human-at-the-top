@@ -241,6 +241,12 @@ Configure one required check as a JSON argument list, for example `["cargo","tes
 
 The last three say nothing about the patch and still block the merge. Fix the cause, then choose **Start fresh run**. The previous checkout stays available for inspection.
 
+Open the request’s **Tests** tab or **Review & merge** to see what the required command reported for that commit. HATT reads Node test runner summaries in spec and TAP output. Each report lists passes, failures and skips, plus cancellations and to-do tests when present. Expand **Reported names** to inspect individual outcomes. HATT keeps up to 40 names per check when they agree with the totals. After merging, find the same results in the saved check in **Catch Up**.
+
+A successful command can run zero tests or skip every test. HATT flags both cases. Node can also count a whole file as passing when a filter matches no test in it. Check the reported names before relying on a pass. Source lines in **Tests** show where a test was added and cannot prove that it ran.
+
+HATT reads the captured output before shortening the saved log. If the capture itself was cut short, the summary is incomplete or unrecognized, or the record predates test reports, counts stay unknown. Build and lint commands remain valid. Test counts are informational and leave merge requirements unchanged.
+
 The local sandbox hides your home folder and has no network. HATT adds read-only toolchain profiles for the project:
 
 - **Rust**, when a `Cargo.toml` is in the file scope. HATT asks rustup 1.28 or newer on your computer which toolchain the project selects, including `rust-toolchain.toml` and `rustup override`, and never installs a toolchain, component or target. Only a toolchain inside rustup's own toolchains folder is used. Cargo gets a fresh home with checksum-verified crates from your local Cargo cache for each captured `Cargo.lock`, and builds outside the working copy. Your `~/.cargo` folder, its configuration and credentials stay hidden. If a crate is missing from the cache, including one the patch adds, the check could not run. Run `cargo fetch` for the project on your computer, then start a fresh run. Projects with a `Cargo.toml` still run other checks when no Rust toolchain is available. If such a check then fails because it cannot find Cargo, it could not run.

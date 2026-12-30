@@ -1,3 +1,5 @@
+import {renderTestResults} from './test-results.js'
+
 const checkLabels = { passed: 'Check passed', failed: 'Check failed', missing: 'No local check configured', error: 'Check could not run' }
 const roleLabels = { planner: 'Orchestrator', reviewer: 'Reviewer', worker: 'Implementer' }
 const verdictLabels = { approve: 'approved', changes: 'requested changes' }
@@ -23,6 +25,7 @@ export function renderShipmentEvidence(coverage, { esc, short, nav, when }) {
     return `<details><summary>${summary} · ${checkLabel(check.status)} · ${sha(check.head)}</summary>
       <div class="meta">${check.command?.length ? `<code>${esc(JSON.stringify(check.command))}</code>` : ''}
         ${esc(check.environment)} ${stamp(check.time)}</div>
+      ${renderTestResults(check,esc)}
       ${check.outputTruncated ? '<p>Only part of the command output was retained.</p>' : ''}
       ${check.output ? `<pre>${esc(check.output)}</pre>` : '<p>Check output unavailable.</p>'}
     </details>`

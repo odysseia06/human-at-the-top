@@ -1836,6 +1836,9 @@ test('scripted first run, checked draft, question continuity, exact-head approva
   assert.equal(item.run.round,1)
   assert.equal(item.run.reviews.length,4)
   assert.equal(item.run.checks.at(-1).status,'passed')
+  const [report]=item.run.checks.at(-1).testResults.reports
+  assert.equal(report.passed,2)
+  assert.ok(report.names.some(n=>n.status==='passed'&&n.name==='UTC midnight'))
   const groups=await call('workspace')
   assert.equal(groups[0].runs.length,7)
   assertSameCrew(await call('spawns'))
@@ -1864,6 +1867,7 @@ test('scripted first run, checked draft, question continuity, exact-head approva
   item.run.reviews.at(-1).head=head
   await call('merge',{head})
   assert.equal(item.status,'shipped')
+  assert.deepEqual(item.slices[0].shipped.evidence.checks.at(-1).testResults,check.testResults)
   assert.equal(await revision(p.path),head)
   const next=await call('brief')
   const later=await call('history')

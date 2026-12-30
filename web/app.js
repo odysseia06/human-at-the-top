@@ -5,7 +5,8 @@ import {trialInput} from './workflow-trials.js'
 import {filterCorrections} from './corrections.js'
 import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
-import {checkStatus,createEvidence,currentReview,matchesRevision,mergePreview,reviewEvent} from './evidence.js'
+import {checkStatus,createEvidence,currentReview,matchesRevision,matchesRun,mergePreview,reviewEvent} from './evidence.js'
+import {renderTestResults} from './test-results.js'
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {createPlaytests} from './playtests.js'
@@ -367,7 +368,12 @@ async function refresh() {
     annotationData=context
     annotations.setContext(context)
   }
-  if(page==='item'&&tab==='tests'&&i.run)testData=await api('testEvidence',{id:i.id})
+  if(page==='item'&&tab==='tests'&&i.run) {
+    const data=await api('testEvidence',{id:i.id})
+    if(version!==loading || route!==location.hash)return
+    if(!matchesRun(p,i,data))return refresh()
+    testData=data
+  }
   if(page==='catch'||page==='brief') {
     const historyData=await api('history')
     if(version!==loading)return
@@ -540,6 +546,7 @@ async function action(el) {
       const preview=await mergePreview(api,()=>({project:p.id,item:current(),route:location.hash,version:loading}))
       modal('Review local merge',`<b>${esc(i.title)}</b><p>Fast-forward <b>${esc(r.branch)}</b> in ${esc(p.path)} from <code>${short(r.base)}</code> to <code>${short(r.head)}</code>. Nothing will be pushed.</p>
       ${r.checks.at(-1).status==='missing'?'<label class="accept"><input type="checkbox" name="acceptMissing" required>I accept that no local check was configured.</label>':'<span class="green">Local check passed</span>'}
+      ${renderTestResults(currentReview(r).check,esc)}
       <p>Both reviewers approved this commit. Remote CI unknown.</p>
       ${i.slices.filter(s=>!s.shipped).length===1?'<label class="accept"><input type="checkbox" name="tryout">Add a playtest to All projects after merging</label>':''}${evidence.patch(preview.patch)}`,'Merge locally','merge',true)
       dialog.querySelector('form').mergePreview=preview

@@ -19,6 +19,7 @@ const staticFiles = { '/': ['index.html','text/html'], '/app.js':['app.js','text
   '/annotations.js':['annotations.js','text/javascript'],
   '/annotations.css':['annotations.css','text/css'],
   '/shipment.js':['shipment.js','text/javascript'],
+  '/test-results.js':['test-results.js','text/javascript'],
   '/playtests.js':['playtests.js','text/javascript'],
   '/decisions.js':['decisions.js','text/javascript'],
   '/decisions.css':['decisions.css','text/css'],

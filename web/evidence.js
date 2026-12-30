@@ -1,4 +1,5 @@
 import {icon} from './icons.js'
+import {renderTestResults} from './test-results.js'
 
 // A check without a result says why: it timed out, was stopped or could not run.
 export const checkStatus=check=>!check?'No result':check.status!=='error'?check.status:
@@ -27,13 +28,17 @@ export async function mergePreview(api,read) {
   return {patch,confirm}
 }
 
+export function matchesRun(project,item,data) {
+  return project.id===data.project && item.id===data.item &&
+    item.run.id===data.run && item.run.head===data.head
+}
+
 export function matchesRevision(project,item,data) {
   const run=item.run
   if(!run)return !data
   const decision=run.rounds?.findLast(r=>r.ownerDecision)
   if(!data)return !decision && !item.events?.some(e=>e.role==='owner'&&e.revision)
-  return project.id===data.project && item.id===data.item && run.id===data.run &&
-    run.head===data.head && (!data.from || data.from===decision?.head)
+  return matchesRun(project,item,data) && (!data.from || data.from===decision?.head)
 }
 
 export function reviewEvent(events, review) {
@@ -166,6 +171,7 @@ export function createEvidence({esc,btn,nav,short}) {
     const check=i.run.checks.findLast(c=>c.head===data.head)
     return `<div class="testDetail"><div class="spread wrap"><h2>Tests in this patch</h2>${nav('item/'+i.id+'/diff','View changes','code','subtle')}</div>
       <p>Local check · ${esc(checkStatus(check))} · <code>${short(data.head)}</code></p>
+      ${renderTestResults(check,esc)}
       ${check?`<details><summary>Check output</summary><pre>${esc(check.output)}</pre></details>`:''}
       ${data.truncated?'<p class="warn">The diff was truncated. Some tests may be missing.</p>':''}
       ${data.daybook?'<div id="witness"></div>':`<p>Likely tests from changed files and named test blocks. A passing command alone cannot establish which assertions ran.</p>${data.files.map(file=>`<article>

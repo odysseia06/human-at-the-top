@@ -4,6 +4,7 @@ function savedCheck(check, command) {
   return {
     id: check.id, head: check.head, status: check.status, environment: check.environment,
     command: check.command ?? command, time: check.time, output: check.output,
+    ...(check.testResults ? {testResults: check.testResults} : {}),
     outputTruncated: check.outputTruncated ?? (check.output?.endsWith('[output truncated]') || undefined)
   }
 }

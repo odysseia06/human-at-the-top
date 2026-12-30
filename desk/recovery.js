@@ -13,7 +13,7 @@ const digest = value => createHash('sha256').update(JSON.stringify(value, (_, en
   entry && typeof entry === 'object' && !Array.isArray(entry) ?
     Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) : entry)).digest('hex')
 const harnessFiles = ['agents', 'context', 'continuity', 'desk', 'harness-tools', 'isolation', 'journal', 'meter', 'native', 'policy',
-  'process', 'recovery', 'runner', 'sandbox', 'staging', 'workflow']
+  'process', 'recovery', 'runner', 'sandbox', 'staging', 'test-results', 'workflow']
 // The same run may be reopened by a different packaged build.
 const harness = digest([process.version, process.platform, process.arch,
   ...harnessFiles.map(name => readFileSync(new URL('./' + name + '.js', import.meta.url), 'utf8'))])

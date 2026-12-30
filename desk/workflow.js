@@ -10,6 +10,7 @@ import {classify,followUp} from './convergence.js'
 import {hints} from './insights.js'
 import {prepareReviewRetry,reviewContext,reviewPrompt,reviewSettings,startReviewRound} from './recovery.js'
 import {captureShipment} from './shipment.js'
+import {nodeResults} from './test-results.js'
 
 export const now = () => new Date().toISOString()
 export function event(item, role, text, extra = {}) {
@@ -75,10 +76,12 @@ async function checkProblem(error,docker,timedOut,seconds,probe) {
 
 export async function checkSlice(dir, head, config, signal,desk,p,workerId,{execute=checkCopy,probe=probeIsolation}={}) {
   const id=randomUUID()
+  const capture={}
   let started
   const result=(status,output,command,environment,extra={})=>({id,head,status,command,approvedCommand:config.check,
     environment,time:now(),...(started===undefined?{}:{seconds:Math.round(performance.now()-started)/1000}),
-    output:output.slice(-5000),outputTruncated:output.length>5000 ||
+    ...(status==='passed'||status==='failed'?{testResults:nodeResults(capture)}:{}),
+    output:output.slice(-5000),outputTruncated:capture.truncated===true || output.length>5000 ||
     (status==='failed' && output.length===5000) || output.endsWith('[output truncated]'),...extra})
   if (!config.check.length) return result('missing','No local check configured. Remote CI unknown.',[])
   const [, ...args] = config.check
@@ -91,7 +94,7 @@ export async function checkSlice(dir, head, config, signal,desk,p,workerId,{exec
     (docker?'Docker':'Offline '+(localSandbox?.name || 'sandbox'))+' · '+JSON.stringify(command),checkSignal)
   started=performance.now()
   try {
-    const opts={signal:checkSignal,seconds,max:64000,clip:true,captureFailure:true}
+    const opts={signal:checkSignal,seconds,max:64000,clip:true,captureFailure:true,capture}
     const output=docker ? await container(dir,policy,await manifest(dir,policy,checkSignal),command,opts)
       : await execute(dir,policy,command,opts,p.path)
     return result('passed',output || 'Exit code 0',command,policy.environment)

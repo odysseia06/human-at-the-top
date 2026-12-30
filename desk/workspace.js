@@ -49,10 +49,11 @@ export function inspectTests(patch) {
 export async function testEvidence(p,item) {
   const r=item.run
   requireThat(r?.head,'No patch available yet.')
-  const patch=await changes(r.dir,r.base,r.head,2**20)
-  const result={head:r.head,files:inspectTests(patch),truncated:patch.endsWith('[output truncated]')}
+  const {id:run,head}=r
+  const patch=await changes(r.dir,r.base,head,2**20)
+  const result={project:p.id,item:item.id,run,head,files:inspectTests(patch),truncated:patch.endsWith('[output truncated]')}
   if (!p.demo || item.example!==0) return result
-  const read=async file=>(await git(r.dir,['show',r.head+':'+file])).replaceAll('\r','')
+  const read=async file=>(await git(r.dir,['show',head+':'+file])).replaceAll('\r','')
   const source=await read('daybook.mjs')
   if (source.trim()!=='export const day = date => date.toISOString().slice(0, 10)') return result
   const lines=(await read('daybook.test.mjs')).split('\n')

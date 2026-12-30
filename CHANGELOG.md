@@ -4,6 +4,7 @@
 
 ### Desktop app
 
+- See Node test counts and named results in a request’s **Tests**, **Review & merge** and the saved **Catch Up** check. Empty and all-skipped runs are flagged separately from unknown counts.
 - Build and run the desktop app on Linux. Agents, checks and scripts use Codex's Linux sandbox. Go and Rust test runs need Docker there.
 - Keep a rotating local log of starts, stage and check durations, errors and unexpected exits. Run `npm run --silent inspect` for a read-only JSON report on the app or one request.
 - Run `npm start` to refresh the desktop package automatically when source files change or packaged files are missing.
