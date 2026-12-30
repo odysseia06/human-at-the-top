@@ -323,7 +323,7 @@ Trace a commit to the original request, review decisions and outstanding questio
 
 ### Return to a project
 
-Open **Catch Up → Return brief** for the last recorded owner decision and the oldest open question. Decisions include approvals, revisions, retries, closing or reopening a request and merges. Older projects may only have records for merges and revisions. **Original brief** takes you back to the question’s context.
+Open **Catch Up → Return brief** for the last recorded owner decision and the oldest open question. Decisions include approvals, revisions, retries of runs or independent reviews, stopping work on a request, closing or reopening it and merges. Older projects may only have records for merges and revisions. **Original brief** takes you back to the question’s context.
 
 With a reading checkpoint, see the latest two commit subjects through local `HEAD`. When HATT can match a complete shipped slice, it shows one example with an approved criterion and any linked result or gap. Partial and unmatched changes are counted separately. A missing checkpoint or unverifiable range leaves the comparison unavailable.
 

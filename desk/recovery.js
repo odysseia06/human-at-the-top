@@ -242,7 +242,7 @@ export async function claimReviewRetry(desk,p,item,{ token }) {
   }
   state.round.retry = { token, status: 'queued', time }
   Object.assign(item,{status:'queued',stage:'Independent review retry queued',error:'',updated:time})
-  item.events.push({time,role:'system', text:'Owner requested one new independent review.', head:state.round.head})
+  item.events.push({time,role:'system',decision:'retryReview',text:'Owner requested one new independent review.',head:state.round.head})
   desk.save()
   return { token, status: 'queued' }
 }

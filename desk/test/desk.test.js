@@ -2244,8 +2244,20 @@ test('two slices launch sequentially, drain holds the next wave and cancellation
   await w.call('cancel')
   await settled(w.desk)
   assert.equal(w.item.status,'cancelled')
+  assert.match((await w.call('returnBrief')).decision.text,/stop the run/i)
   assert.equal(await revision(w.p.path),head)
   assert.equal(await git(w.p.path,['status','--porcelain']),'')
+})
+
+test('a worker shutdown cannot replace the owner decision with a stop request',async t=>{
+  const w=await workspace(t,async args=>delay(10000,undefined,{signal:args.signal}))
+  await w.edit()
+  await w.approve()
+  const job=w.desk.jobs.get(w.p.id+':'+w.item.id)
+  job.abort()
+  await settled(w.desk)
+  assert.equal(w.item.status,'cancelled')
+  assert.match((await w.call('returnBrief')).decision.text,/Approved the plan/)
 })
 
 test('reusable types and a real custom CLI receive prompt, flags and report input, output, timing and feedback',requiresMxc,async t=>{

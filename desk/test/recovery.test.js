@@ -104,6 +104,10 @@ test('one retry survives restart and reuses the same check and first verdict',re
   w.restart()
   assert.equal(w.item().status,'queued')
   assert.equal((await w.call('retryReview',{token})).status,'queued')
+  const {decision}=await w.call('returnBrief')
+  assert.equal(decision.text,'Owner requested one new independent review.')
+  assert.equal(decision.head,original.head)
+  assert.equal(w.item().events.filter(e=>e.decision==='retryReview').length,1)
   await w.call('mode',{mode:'active'})
   await settled(w.desk)
   const run=w.item().run

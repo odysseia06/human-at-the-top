@@ -20,6 +20,7 @@ function lastDecision(items) {
     }
     for(const event of item.events) {
       if(event.role==='owner' && (event.decision || event.revision?.roundId))remember(event)
+      if(event.role==='system' && ['retryReview','stop'].includes(event.decision))remember(event)
     }
   }
   return last

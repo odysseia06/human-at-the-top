@@ -650,7 +650,11 @@ export class Desk {
       return record.id
     }
     if (action === 'cancel' && this.jobs.has(key)) {
-      this.jobs.get(key).abort()
+      const job=this.jobs.get(key)
+      // Worker shutdown can abort the same job without an owner decision.
+      if(!job.signal.aborted && ['running','planning'].includes(item.status))
+        event(item,'system',item.status==='planning'?'Requested to stop planning.':'Requested to stop the run.',{decision:'stop'})
+      job.abort()
       return
     }
     this.locks.add(key)
