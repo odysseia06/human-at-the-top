@@ -1,4 +1,5 @@
 import {renderTestResults} from './test-results.js'
+import {renderCriteria} from './criteria.js'
 
 const checkLabels = { passed: 'Check passed', failed: 'Check failed', missing: 'No local check configured', error: 'Check could not run' }
 const roleLabels = { planner: 'Orchestrator', reviewer: 'Reviewer', worker: 'Implementer' }
@@ -80,7 +81,7 @@ export function renderShipmentEvidence(coverage, { esc, short, nav, when }) {
       ${slice.partial ? '<p>This brief covers part of the slice. The evidence below is for the full shipped slice.</p>' : ''}
       ${nav(`item/${encodeURIComponent(slice.itemId)}/plan`, `#${slice.itemId} · ${slice.requestTitle}`, 'plan', 'subtle')}
       ${prose(evidence?.intent?.details)}<b>${evidence ? 'Approved acceptance criteria' : 'Acceptance criteria'}</b>
-      ${prose(slice.criteria) || '<p>Criteria unavailable.</p>'}
+      ${renderCriteria(slice.criteriaView,{esc,short}) || prose(slice.criteria) || '<p>Criteria unavailable.</p>'}
       ${evidence ? '' : '<p>Check output and reviewer verdicts are unavailable for this older shipment.</p>'}
       <div class="meta"><b>${checkLabel(slice.check)}</b> ${evidence?.decision.acceptedMissingCheck ? 'Owner accepted the missing check.' : ''}</div>
       ${checkView(check, 'Merge check')}

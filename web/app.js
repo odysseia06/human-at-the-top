@@ -7,6 +7,7 @@ import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
 import {checkStatus,createEvidence,currentReview,matchesRevision,matchesRun,mergePreview,reviewEvent} from './evidence.js'
 import {renderTestResults} from './test-results.js'
+import {archivedCriteria,criterionInput,linkCriterion,renderCriteria} from './criteria.js'
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {createPlaytests} from './playtests.js'
@@ -268,6 +269,7 @@ function itemPage(i) {
       exportButton:!p.demo && p.config.vault && i.slices.length ? btn('export','Save to Obsidian','book','small'):'',
       inspectSlice:index=>i.slices[index]?.shipped?btn('inspect','Inspect '+short(i.slices[index].shipped.head),'catch','small',`data-index="${index}"`):''
     })}
+    ${archivedCriteria(i.criteriaView?.archived,{esc,short})}
     ${editable && !p.demo?section('Discuss with the orchestrator')+i.events.filter(e=>e.reply||e.role==='owner').map(formatEvent).join('')+btn('discuss','Discuss & revise','chat'):''}`
   return `<div class="threadLayout">${workspace.threadList(i)}<div class="threadBody">
     <div class="itemHead">${nav('board','Board','back','subtle')}<h1>${esc(i.title)}</h1>
@@ -332,12 +334,13 @@ function briefPage(b) {
 
 async function refresh() {
   const version=++loading,route=location.hash
+  const criteriaFor=route.startsWith('#item/')?Number(route.split('/')[1]):undefined
   let next
-  try { next=await api('view',{project:repoId()}) }
+  try { next=await api('view',{project:repoId(),criteriaFor}) }
   catch(e) {
     if (!repoId() || !e.message.includes('connected project')) throw e
     localStorage.removeItem('hatt-project')
-    next=await api('view',{project:undefined})
+    next=await api('view',{project:undefined,criteriaFor})
   }
   if(version!==loading || route!==location.hash)return
   const details=[...document.querySelectorAll('details[open]')].map(d=>d.querySelector('summary').textContent)
@@ -458,6 +461,7 @@ async function action(el) {
       }
       return action({dataset:{do:'new'}})
     case 'close': return dialog.close()
+    case 'criterionLink':return linkCriterion(el,i,{modal,select,field,area,esc,short})
     case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
     case 'editCorrection':case 'deleteCorrection':case 'copyCorrection':
     case 'previewWorkflowExport':case 'importSessions':case 'removeSessions':
@@ -547,6 +551,7 @@ async function action(el) {
       modal('Review local merge',`<b>${esc(i.title)}</b><p>Fast-forward <b>${esc(r.branch)}</b> in ${esc(p.path)} from <code>${short(r.base)}</code> to <code>${short(r.head)}</code>. Nothing will be pushed.</p>
       ${r.checks.at(-1).status==='missing'?'<label class="accept"><input type="checkbox" name="acceptMissing" required>I accept that no local check was configured.</label>':'<span class="green">Local check passed</span>'}
       ${renderTestResults(currentReview(r).check,esc)}
+      ${renderCriteria(i.criteriaView?.active,{esc,short})}
       <p>Both reviewers approved this commit. Remote CI unknown.</p>
       ${i.slices.filter(s=>!s.shipped).length===1?'<label class="accept"><input type="checkbox" name="tryout">Add a playtest to All projects after merging</label>':''}${evidence.patch(preview.patch)}`,'Merge locally','merge',true)
       dialog.querySelector('form').mergePreview=preview
@@ -600,6 +605,10 @@ async function submit(form) {
     case 'sessionRemove':await api(op,{...values,inputs:Number(values.inputs)});break
     case 'reading':await globalView.saveReading(values);break
     case 'playtestRow':await playtests.save(form,i);break
+    case 'criterionLink':
+      await api(op,criterionInput(form,p.id,i))
+      notice('Criterion evidence saved')
+      break
     case 'retryReview':await api(op,{id:i.id,token:values.token});dest='item/'+i.id+'/activity';break
     case 'decisionFollowup':dest=await decisions.followup(values);break
     case 'resolveReview':await api(op,{id:i.id,head:values.head,key:values.key,guidance:values.guidance,revisionReason:values.revisionReason,selection:annotations.selection(form)});dest='item/'+i.id+'/activity';break
@@ -690,7 +699,7 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
   roster.change(e.target)
   globalView.change(e.target)?.catch(error=>notice(error.message,true))
-  if(e.target.name==='note' && e.target.value) guard(async()=>{
+  if(e.target.matches('#capture select[name=note]') && e.target.value) guard(async()=>{
     const note=await api('note',{name:e.target.value})
     const box=$('[name=details]')
     box.value=[box.value,note].filter(Boolean).join('\n\n')

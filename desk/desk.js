@@ -28,6 +28,7 @@ import {revisionReasons,workflowReview} from './workflow-review.js'
 import {workspace,testEvidence} from './workspace.js'
 import {retryReviewState,claimReviewRetry,checkReviewRetry,reviewSettings,restoreReviewRetry} from './recovery.js'
 import {shipmentCoverage} from './shipment.js'
+import {criterionRecord,criterionView} from './criteria.js'
 import {projectDecisions,inspectDecision,createDecisionFollowup} from './decisions.js'
 import {seedPlaytests,mutatePlaytest} from './playtests.js'
 import {applyPlan,markPlanRead,planRevision,annotationContext,mutateAnnotation,annotationSuggestion,selectedAnnotations,
@@ -220,7 +221,7 @@ export class Desk {
     requireThat(p, 'Select a connected project.')
     return p
   }
-  view(id) {
+  view(id,criteriaFor) {
     const p = id ? this.get(id) : this.state.projects[0]
     const projects = this.state.projects.map(({ id, name, path, demo, items }) => ({
       id, name, path, demo, waiting: items.filter(i => ['plan','blocked','ready','inbox'].includes(i.status) ||
@@ -231,7 +232,11 @@ export class Desk {
     for(const project of projects)project.waiting+=pending.filter(req=>req.project===project.id).length
     const usage=this.usage.usage()
     const decisions=projectDecisions(this,p,{usage})
-    const items=p.items.map(item=>({...item,reviewRetryView:retryReviewState(p,item,this),decision:decisions.items.get(item.id)}))
+    const items=p.items.map(item=>{
+      const {criterionEvidence,...visible}=item
+      if(item.id===criteriaFor)visible.criteriaView=criterionView(p,item)
+      return {...visible,reviewRetryView:retryReviewState(p,item,this),decision:decisions.items.get(item.id)}
+    })
     return { project: {...p,items}, projects, library:this.state.library, available: this.available, seq: this.state.seq,
       isolation:{codex:hasLogin(this.home),signingIn:!!this.signingIn,error:this.signInError},tools:toolsView(),
       globalBusy:this.jobs.size,usage,providerLimits:decisions.providerLimits.map(o=>({...o,projectId:p.id})),
@@ -460,7 +465,7 @@ export class Desk {
   }
   async dispatchAction(input) {
     const { action } = input
-    if (action === 'view') return this.view(input.project)
+    if (action === 'view') return this.view(input.project,input.criteriaFor)
     if (action === 'workspace') return workspace(this)
     if(action==='portfolio')return portfolio(this)
     if(action==='vaultProjects')return vaultProjects()
@@ -630,6 +635,18 @@ export class Desk {
       return changes(item.run.dir,item.run.base,item.run.head,2 ** 20)
     }
     requireThat(!this.locks.has(key), 'This decision is in progress.')
+    if(action==='criterionLink') {
+      const record=criterionRecord(p,item,input)
+      const previous=item.criterionEvidence
+      item.criterionEvidence=[...(previous??[]),record]
+      try { this.save() }
+      catch(error) {
+        if(previous)item.criterionEvidence=previous
+        else delete item.criterionEvidence
+        throw error
+      }
+      return record.id
+    }
     if (action === 'cancel' && this.jobs.has(key)) {
       this.jobs.get(key).abort()
       return

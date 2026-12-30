@@ -1,4 +1,5 @@
 import { git } from './process.js'
+import { shippedCriteria } from './criteria.js'
 
 function savedCheck(check, command) {
   return {
@@ -87,7 +88,7 @@ function shipmentRecords(p) {
     const evidence = shipped.evidence
     if (evidence && (evidence.projectId !== p.id || evidence.itemId !== item.id ||
       evidence.sliceId !== slice.id || evidence.base !== shipped.base || evidence.head !== shipped.head)) return []
-    return [{ item, slice, base: shipped.base, head: shipped.head }]
+    return [{ project: p.id, item, slice, base: shipped.base, head: shipped.head }]
   }))
 }
 
@@ -111,6 +112,7 @@ function shipmentRow(record, allItems, { commits = [], fullCommits = [] } = {}) 
     itemId: item.id, requestTitle: evidence?.intent?.request ?? item.title,
     sliceTitle: evidence?.intent?.title ?? slice.title, base, head, time, check, commits,
     criteria: evidence ? evidence.intent?.criteria : slice.criteria,
+    criteriaView: shippedCriteria(record.project,item,slice),
     partial: commits.length < fullCommits.length, evidence, playtests, legacyPlaytest,
     followups: [...ids].map(id => {
       const followup = allItems.get(id)

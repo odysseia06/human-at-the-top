@@ -1,3 +1,5 @@
+import {renderCriteria} from './criteria.js'
+
 const labels = { passed: 'Passed', failed: 'Failed', untested: 'Untested' }
 const colors = { passed: 'green', failed: 'red', untested: 'gray' }
 const rowId = test => test.rowId ?? test.id
@@ -37,6 +39,7 @@ export function createPlaytests({ esc, short, when, nav, btn, field, area, selec
       }).join('')
       return `<section class="slice"><h3>${esc(shipped.evidence?.intent?.title ?? slice.title)}</h3>
         <div class="meta">Merged commit ${sha(shipped.head)}</div>
+        ${renderCriteria(item.criteriaView?.shipped.find(s=>s.target.sliceId===slice.id),{esc,short,btn})}
         ${rows || '<p>No playtests saved for this slice yet.</p>'}</section>`
     }).join('')}</section>`
   }

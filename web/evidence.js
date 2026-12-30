@@ -1,5 +1,6 @@
 import {icon} from './icons.js'
 import {renderTestResults} from './test-results.js'
+import {renderCriteria} from './criteria.js'
 
 // A check without a result says why: it timed out, was stopped or could not run.
 export const checkStatus=check=>!check?'No result':check.status!=='error'?check.status:
@@ -172,6 +173,7 @@ export function createEvidence({esc,btn,nav,short}) {
     return `<div class="testDetail"><div class="spread wrap"><h2>Tests in this patch</h2>${nav('item/'+i.id+'/diff','View changes','code','subtle')}</div>
       <p>Local check · ${esc(checkStatus(check))} · <code>${short(data.head)}</code></p>
       ${renderTestResults(check,esc)}
+      ${renderCriteria(i.criteriaView?.active,{esc,short,btn})}
       ${check?`<details><summary>Check output</summary><pre>${esc(check.output)}</pre></details>`:''}
       ${data.truncated?'<p class="warn">The diff was truncated. Some tests may be missing.</p>':''}
       ${data.daybook?'<div id="witness"></div>':`<p>Likely tests from changed files and named test blocks. A passing command alone cannot establish which assertions ran.</p>${data.files.map(file=>`<article>

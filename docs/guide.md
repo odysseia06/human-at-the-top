@@ -264,6 +264,14 @@ HATT commits the patch, runs the check and asks the orchestrator and reviewer to
 
 HATT groups duplicate findings and allows up to two automatic repair rounds. Repeated findings, disputed changes, invalid replies, a patch over 90 KB or the repair limit bring the work back to you.
 
+### Criterion evidence
+
+Write one acceptance criterion per line when preparing a slice. Each nonblank line gets its own row. Once a patch is ready for review or blocked, open **Tests → Criterion evidence**. Choose **Link evidence** beside a criterion and select a named test that passed or failed on this commit, describe an observation with its tested build, or record what still needs checking. Whole-file results, skipped tests and ambiguous names are excluded. A passing command never links a criterion automatically.
+
+Each row shows your current selection. **Replace evidence** keeps the previous selection in **Earlier evidence**. A new patch, check or run also moves the old record into history with its original commit. **Request & plan** keeps older records when their original rows are unavailable. The **Review & merge** preview shows the evidence alongside the full patch. Open gaps do not change merge requirements.
+
+After merge, use **Playtests** to update the links for a slice. You can also link an existing playtest result for that slice and commit. Retesting or splitting the playtest moves the linked observation into history until you select a current result. **Catch Up** shows the evidence for the merged slice. Recording a link does not create a playtest, mark a criterion as satisfied or change the approved plan.
+
 ### Notes and revisions
 
 1. On **Request & plan** or **Changes**, select a line number, optionally select the last line of a range, then choose **Add private note**. Save notes locally. **Mark version read** sets the baseline for **Compare with last read**. Approval marks that plan read. Notes retain their original excerpt after a change. Confirm any reattachment yourself.
