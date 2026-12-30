@@ -72,6 +72,19 @@ test('old reports exclude file operands and duplicated names even with distinct 
   assert.deepEqual(view().active.choices.map(c=>c.name),['unique','unexpected'])
 })
 
+test('both Node name-filter syntaxes preserve a selected named result',()=>{
+  for(const filter of [['--test-name-pattern','works'],['--test-name-pattern=works']]) {
+    const {view,check,ship}=fixture()
+    check.command=['node','--test','--test-reporter','tap',...filter,'test.cjs']
+    const stdout='✔ works (1ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1'
+    check.testResults=nodeResults({stdout,files:['test.cjs']},check.command)
+    assert.equal(check.testResults.reports[0].fileEntry,false)
+    assert.equal(view().active.choices[0].name,'works')
+    ship()
+    assert.equal(view().shipped[0].choices[0].name,'works')
+  }
+})
+
 test('a repeated name outside the retention limit still makes the first result ambiguous',()=>{
   const {view,check}=fixture()
   const lines=Array.from({length:41},(_,i)=>'✔ '+(i%40?'test '+i:'works')+' (1ms)')

@@ -5,17 +5,25 @@ const fields=['tests','suites','pass','fail','cancelled','skipped','todo','durat
 const outcomes=['passed','failed','skipped','cancelled','todo']
 
 const pathKey=value=>posix.normalize(value.replaceAll('\\','/')).toLowerCase()
+const nodeValues=new Set(['--test-name-pattern','--test-skip-pattern','--test-reporter','--test-reporter-destination',
+  '--test-isolation','--test-concurrency','--test-timeout','--test-shard','--import','--require','-r'])
 
 // A filtered Node invocation may report a passing file instead of a test,
 // including a file without a JavaScript extension. Never open a reported path.
 export function fileResult(name,command=[],files) {
   const key=pathKey(name)
   if(/\.[cm]?[jt]sx?$/.test(key) || files?.has(key))return true
-  return command.slice(1).some(arg=>{
-    if(arg.startsWith('-'))return false
+  if(!command.includes('--test'))return false
+  let options=true
+  for(let i=1;i<command.length;i++) {
+    const arg=command[i]
+    if(options && arg==='--') {options=false;continue}
+    if(options && nodeValues.has(arg)) {i++;continue}
+    if(options && arg.startsWith('-'))continue
     const operand=pathKey(arg)
-    return operand===key || operand.endsWith('/'+key) || key.endsWith('/'+operand)
-  })
+    if(operand===key || operand.endsWith('/'+key) || key.endsWith('/'+operand))return true
+  }
+  return false
 }
 
 function summary(lines,index,tap) {
