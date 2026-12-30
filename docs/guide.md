@@ -245,6 +245,8 @@ Open the request’s **Tests** tab or **Review & merge** to see what the require
 
 A successful command can run zero tests or skip every test. HATT flags both cases. Node can also count a whole file as passing when a filter matches no test in it. Check the reported names before relying on a pass. Source lines in **Tests** show where a test was added and cannot prove that it ran.
 
+When the spec reporter includes suites, HATT shows the totals and omits individual names because suite and test lines can look identical. To include explicit types, configure Node’s TAP reporter, for example `["node","--test","--test-reporter=tap"]`.
+
 HATT reads the captured output before shortening the saved log. If the capture itself was cut short, the summary is incomplete or unrecognized, or the record predates test reports, counts stay unknown. Build and lint commands remain valid. Test counts are informational and leave merge requirements unchanged.
 
 The local sandbox hides your home folder and has no network. HATT adds read-only toolchain profiles for the project:
