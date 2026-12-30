@@ -5,7 +5,7 @@ import {trialInput} from './workflow-trials.js'
 import {filterCorrections} from './corrections.js'
 import {createOverview,revisionReasons} from './overview.js'
 import {createWorkspace} from './workspace.js'
-import {checkStatus,createEvidence,currentReview,reviewEvent} from './evidence.js'
+import {checkStatus,createEvidence,currentReview,matchesRevision,mergePreview,reviewEvent} from './evidence.js'
 import {createAnnotations} from './annotations.js'
 import {renderShipmentEvidence} from './shipment.js'
 import {createPlaytests} from './playtests.js'
@@ -49,7 +49,7 @@ const section = (title, extra='') => `<div class="section"><h2>${esc(title)}</h2
 const empty = text => `<p class="empty">${esc(text)}</p>`
 const warn = message => message ? `<p class="warn">${esc(message)}</p>` : ''
 const repoId = () => localStorage.getItem('hatt-project') || undefined
-let state, p, page, param, hist, log = [], query = '', filter = 'open', workQuery = '', tab = '', patch = ''
+let state, p, page, param, hist, log = [], query = '', filter = 'open', workQuery = '', tab = ''
 let toastTimer, busy=false, loading=0, pollTimer
 const api = async (action, data={}) => {
   if(desktop) {
@@ -330,7 +330,7 @@ function briefPage(b) {
 }
 
 async function refresh() {
-  const version=++loading
+  const version=++loading,route=location.hash
   let next
   try { next=await api('view',{project:repoId()}) }
   catch(e) {
@@ -338,7 +338,11 @@ async function refresh() {
     localStorage.removeItem('hatt-project')
     next=await api('view',{project:undefined})
   }
-  if(version!==loading) return
+  if(version!==loading || route!==location.hash)return
+  const details=[...document.querySelectorAll('details[open]')].map(d=>d.querySelector('summary').textContent)
+  // Remove the previous request's controls before changing the action target.
+  const previous=$('.page-item')
+  if(previous)previous.innerHTML='<p role="status">Loading…</p>'
   state=next
   p=state.project
   ;[page,param,tab]=location.hash.slice(1).split('/')
@@ -357,7 +361,8 @@ async function refresh() {
     const context=['plan','diff'].includes(tab)?await api('annotationContext',{id:i.id,target:tab}):null
     if(version!==loading)return
     const comparison=tab==='review'?await api('revisionComparison',{id:i.id}):null
-    if(version!==loading)return
+    if(version!==loading || route!==location.hash)return
+    if(tab==='review' && !matchesRevision(p,i,comparison))return refresh()
     revisionData=comparison
     annotationData=context
     annotations.setContext(context)
@@ -376,7 +381,6 @@ async function refresh() {
     if(page==='catch') log=await api('commits',{query})
   }
   if(version!==loading) return
-  const details=[...document.querySelectorAll('details[open]')].map(d=>d.querySelector('summary').textContent)
   shell(({board:workspace.board,chat:workspace.chats,routes:workspace.activity,time:workspace.activity,tests:witness.render,overview:globalView.overview,learning:globalView.learning,usage:globalView.usage,desk:dashboard,work,roles:agents,item:()=>itemPage(i),catch:history,brief:()=>briefPage(currentBrief())})[page]())
   if(['board','usage','overview'].includes(page))updateUsage().catch(()=>{})
   if(page==='roles' && param==='connections')roster.models().catch(e=>notice(e.message,true))
@@ -533,11 +537,13 @@ async function action(el) {
     case 'cancel': return modal('Stop this request?', '<p>Stop pending work and cancel any current agent call. Existing commits and isolated checkouts stay on disk.</p>','Stop request','cancel')
     case 'merge': {
       const r=i.run
-      patch=await api('diff',{id:i.id})
-      return modal('Review local merge',`<b>${esc(i.title)}</b><p>Fast-forward <b>${esc(r.branch)}</b> in ${esc(p.path)} from <code>${short(r.base)}</code> to <code>${short(r.head)}</code>. Nothing will be pushed.</p>
+      const preview=await mergePreview(api,()=>({project:p.id,item:current(),route:location.hash,version:loading}))
+      modal('Review local merge',`<b>${esc(i.title)}</b><p>Fast-forward <b>${esc(r.branch)}</b> in ${esc(p.path)} from <code>${short(r.base)}</code> to <code>${short(r.head)}</code>. Nothing will be pushed.</p>
       ${r.checks.at(-1).status==='missing'?'<label class="accept"><input type="checkbox" name="acceptMissing" required>I accept that no local check was configured.</label>':'<span class="green">Local check passed</span>'}
       <p>Both reviewers approved this commit. Remote CI unknown.</p>
-      ${i.slices.filter(s=>!s.shipped).length===1?'<label class="accept"><input type="checkbox" name="tryout">Add a playtest to All projects after merging</label>':''}${evidence.patch(patch)}`,'Merge locally','merge',true)
+      ${i.slices.filter(s=>!s.shipped).length===1?'<label class="accept"><input type="checkbox" name="tryout">Add a playtest to All projects after merging</label>':''}${evidence.patch(preview.patch)}`,'Merge locally','merge',true)
+      dialog.querySelector('form').mergePreview=preview
+      return
     }
     case 'inspect': {
       const {base,head}=i.slices[index].shipped
@@ -605,10 +611,16 @@ async function submit(form) {
     }
     case 'capture': dest='item/'+await api('capture',values); break
     case 'edit': await api('edit',{id:i.id,design:values.design,slices:data.getAll('title').map((title,j)=>({title,criteria:data.getAll('criteria')[j]}))}); break
-    case 'approve':case 'retry':case 'plan':case 'cancel':case 'merge':
+    case 'merge': {
+      const target=form.mergePreview.confirm()
+      await api('merge',{...target,acceptMissing:data.has('acceptMissing'),tryout:data.has('tryout')})
+      dest='item/'+target.id+'/plan'
+      notice('Merged locally into '+i.run.branch)
+      break
+    }
+    case 'approve':case 'retry':case 'plan':case 'cancel':
       await api(op,{id:i.id,...values,selection:op==='plan'?annotations.selection(form):undefined,routes:roster.routes(form),version:+values.version||undefined,acceptMissing:data.has('acceptMissing'),head:i.run?.head,snapshot:JSON.stringify([i.design,i.slices,p.config])})
-      dest='item/'+i.id+(op==='merge'?'/plan':op==='plan'||op==='cancel'?'':'/activity')
-      if(op==='merge') notice('Merged locally into '+i.run.branch)
+      dest='item/'+i.id+(op==='plan'||op==='cancel'?'':'/activity')
       break
     case 'pr': result=await api('pr',values);dialog.close();return compare(result)
     case 'compare': dest='brief/'+await api('brief',values);break

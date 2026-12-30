@@ -10,6 +10,32 @@ export function currentReview(run) {
     missing:['planner','reviewer'].filter(role=>!reviews.some(v=>v.role===role))}
 }
 
+// Check the target after fetching the full diff and again on submission.
+export async function mergePreview(api,read) {
+  const {project,item,route,version}=read()
+  const {id:runId,base,head}=item.run
+  const target={project,id:item.id,runId,base,head}
+  function confirm() {
+    const now=read(),run=now.item?.run
+    if(now.version!==version || now.route!==route || now.project!==project ||
+      now.item?.id!==target.id || !run || run.id!==runId || run.base!==base || run.head!==head)
+      throw Error('The request changed. Open Review & merge again.')
+    return target
+  }
+  const patch=await api('diff',target)
+  confirm()
+  return {patch,confirm}
+}
+
+export function matchesRevision(project,item,data) {
+  const run=item.run
+  if(!run)return !data
+  const decision=run.rounds?.findLast(r=>r.ownerDecision)
+  if(!data)return !decision && !item.events?.some(e=>e.role==='owner'&&e.revision)
+  return project.id===data.project && item.id===data.item && run.id===data.run &&
+    run.head===data.head && (!data.from || data.from===decision?.head)
+}
+
 export function reviewEvent(events, review) {
   if(review.spawnId)return events.find(e=>e.spawnId===review.spawnId)
   // Older verdicts predate session IDs. Only link an unambiguous recorded reply.
@@ -41,10 +67,8 @@ export function createEvidence({esc,btn,nav,short}) {
   const patch = text => `<pre class="diff">${text.split('\n').map(line=>`<span class="${line.startsWith('+')?'plus':line.startsWith('-')?'minus':line.startsWith('@@')?'hunk':''}">${esc(line)}</span>`).join('\n')}</pre>`
   function revision(project,item,data) {
     const run=item.run
-    if(!data || !run || project.id!==data.project || item.id!==data.item ||
-       run.id!==data.run || run.head!==data.head)return ''
+    if(!data || !matchesRevision(project,item,data))return ''
     const {from,head,notes=[],otherFiles}=data
-    if(from && from!==run.rounds.findLast(r=>r.ownerDecision)?.head)return ''
     const {check,reviews,missing}=currentReview(run)
     const verdicts=reviews.some(v=>v.verdict==='changes')?'Changes requested':
       missing.length?`${2-missing.length} of 2 verdicts`:'Both reviewers approved'

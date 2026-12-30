@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import {git,revision} from '../process.js'
 import {mutateAnnotation,recordAnnotationUse,revisionComparison} from '../annotations.js'
-import {createEvidence,currentReview} from '../../web/evidence.js'
+import {createEvidence,currentReview,matchesRevision,mergePreview} from '../../web/evidence.js'
 
 async function fixture(t) {
   const temp=mkdtempDisposableSync(path.join(tmpdir(),'hatt-revision-'))
@@ -113,7 +113,11 @@ test('the read-only view escapes feedback and the diff and drops stale compariso
   assert.match(view.revision(project,item,{...data,patch:''}),/no net changes/i)
   assert.equal(view.revision({...project,id:'other'},item,data),'')
   assert.equal(view.revision(project,{...item,id:8},data),'')
+  assert.equal(matchesRevision(project,item,{...data,run:'another'}),false)
+  assert.equal(matchesRevision(project,item,null),false)
+  assert.equal(matchesRevision(project,item,{...data,from:run.base}),false)
   run.head=run.base
+  assert.equal(matchesRevision(project,item,data),false)
   assert.equal(render(),'')
 })
 
@@ -130,4 +134,32 @@ test('a previous check or verdict never represents the latest committed patch',(
   const second=currentReview(run)
   assert.equal(second.check.status,'failed')
   assert.deepEqual(second.missing,[])
+})
+
+test('a delayed merge preview cannot open or submit for another request or commit',async()=>{
+  const run={id:'run',base:'base',head:'one'}
+  const item={id:1,run}
+  const state={project:'project',item,route:'#item/1/review',version:1}
+  const read=()=>state
+  const pending=Promise.withResolvers()
+  const late=mergePreview(()=>pending.promise,read)
+  state.item={id:2,run:{...run,head:'two'}}
+  pending.resolve('first diff')
+  await assert.rejects(late,/changed/)
+  state.item=item
+  const preview=await mergePreview(async(action,target)=>{
+    assert.equal(action,'diff')
+    assert.deepEqual(target,{project:'project',id:1,runId:'run',base:'base',head:'one'})
+    return 'first diff'
+  },read)
+  assert.equal(preview.patch,'first diff')
+  assert.equal(preview.confirm().head,'one')
+  for(const [field,value] of [['project','elsewhere'],['route','#item/2'],['version',2],['item',{id:2,run}]]) {
+    const saved=state[field]
+    state[field]=value
+    assert.throws(preview.confirm,/changed/)
+    state[field]=saved
+  }
+  run.head='another'
+  assert.throws(preview.confirm,/changed/)
 })

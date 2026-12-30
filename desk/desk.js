@@ -620,6 +620,11 @@ export class Desk {
     if (action==='annotationSuggestion') return annotationSuggestion(p,item,input)
     if (action==='checkReviewRetry') return checkReviewRetry(this,p,item,input)
     if (action === 'testEvidence') return testEvidence(p,item)
+    if ((action==='diff' || action==='merge') && input.base!==undefined) {
+      const run=item.run
+      requireThat(run && run.id===input.runId && run.base===input.base && run.head===input.head,
+        'The merge preview is stale. Open Review & merge again.')
+    }
     if (action === 'diff') {
       requireThat(item.run, 'No worker checkout yet.')
       return changes(item.run.dir,item.run.base,item.run.head,2 ** 20)

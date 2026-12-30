@@ -80,6 +80,11 @@ test('owner handoff withdraws approval and preserves both rounds on the shipped 
   assert.deepEqual(comparison.notes.map(n=>n.body),['Selected implementation detail'])
   assert.doesNotMatch(JSON.stringify(comparison),/Private implementation draft/)
   assert.match(comparison.patch,/\+\/\/ fixture edit 5/)
+  const target={runId:revised.id,base,head:revised.head}
+  await assert.rejects(call('diff',{...target,head}),/stale/)
+  await assert.rejects(call('merge',{...target,runId:'changed'}),/stale/)
+  assert.equal(request().status,'ready')
+  assert.match(await call('diff',target),/\+\/\/ fixture edit 5/)
   assert.deepEqual(revised.checks.map(check=>check.head),[head,revised.head])
   assert.deepEqual(calls.map(c=>c.role),['planner','worker','planner','reviewer','worker','planner','reviewer'])
   assert.match(calls[4].text,/Selected implementation detail/)

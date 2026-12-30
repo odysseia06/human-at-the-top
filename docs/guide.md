@@ -295,7 +295,7 @@ Approve a local merge, record manual test results and open follow-up requests.
 
 Choose **Review & merge** for the final diff. Review the check output and both verdicts for the commit, then choose **Merge locally**.
 
-HATT verifies the clean target branch and worker head again, then fast-forwards locally. It never pushes a branch or opens a PR. A changed target requires a new run. Remote CI, branch protection and deployment are outside this workflow.
+HATT verifies the clean target branch and worker head again, then fast-forwards locally. Switching requests while the preview loads invalidates that preview. Open **Review & merge** again on the intended request. HATT never pushes a branch or opens a PR. A changed target requires a new run. Remote CI, branch protection and deployment are outside this workflow.
 
 ### Record a playtest
 
