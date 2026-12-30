@@ -150,7 +150,9 @@ export async function checkCopy(dir,policy,command,options,project) {
   const copy=realpathSync.native(mkdtempSync(path.join(tmpdir(),'hatt-check-')))
   try {
     const staged=stageFiles(dir,copy,policy,await manifest(dir,policy,options.signal),options.signal)
-    return await isolated(copy,command[0],command.slice(1),options,{write:true,toolchain:{files:[...staged.keys()],project,policy}})
+    const files=[...staged.keys()]
+    if(options.capture)options.capture.files=files
+    return await isolated(copy,command[0],command.slice(1),options,{write:true,toolchain:{files,project,policy}})
   }finally{rmSync(copy,{recursive:true,force:true,maxRetries:4})}
 }
 

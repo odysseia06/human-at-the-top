@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import {mkdtempDisposableSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {mkdtempDisposableSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -9,6 +10,7 @@ import {Desk} from '../desk.js'
 import {mutatePlaytest,seedPlaytests} from '../playtests.js'
 import {captureShipment,shipmentCoverage} from '../shipment.js'
 import {criterionRecord,criterionView} from '../criteria.js'
+import {nodeResults} from '../test-results.js'
 import {renderCriteria} from '../../web/criteria.js'
 
 function fixture() {
@@ -43,6 +45,42 @@ function input(section,index,source,fields={}) {
   const {line,text,current}=section.rows[index]
   return {target:section.target,line,text,previous:current?.id??null,source,...fields}
 }
+
+test('an extensionless file selected without matching tests is never a named result, before or after merge',t=>{
+  const dir=mkdtempDisposableSync(path.join(tmpdir(),'hatt-empty-filter-'))
+  t.after(()=>dir.remove())
+  writeFileSync(path.join(dir.path,'checks'),"require('node:test').test('unit',()=>{throw Error('must not run')})")
+  const env={...process.env,NO_COLOR:'1'}
+  delete env.NODE_TEST_CONTEXT
+  for(const reporter of ['spec','tap']) {
+    const command=['--test','--test-reporter='+reporter,'--test-name-pattern=nomatch','checks']
+    const child=spawnSync(process.execPath,command,{cwd:dir.path,env,encoding:'utf8',timeout:30000})
+    assert.equal(child.status,0,child.stderr)
+    const {view,check,ship}=fixture()
+    check.testResults=nodeResults({stdout:child.stdout,files:reporter==='spec'?['checks']:[]})
+    assert.equal(check.testResults.reports[0].fileEntry,true)
+    assert.deepEqual(view().active.choices,[])
+    ship()
+    assert.deepEqual(view().shipped[0].choices,[])
+  }
+})
+
+test('old reports exclude file operands and duplicated names even with distinct result positions',()=>{
+  const {view,check}=fixture()
+  check.command=['node','--test','./checks']
+  check.testResults.reports[0].names=['checks','works','works','unique'].map(name=>({name,status:'passed'}))
+  assert.deepEqual(view().active.choices.map(c=>c.name),['unique','unexpected'])
+})
+
+test('a repeated name outside the retention limit still makes the first result ambiguous',()=>{
+  const {view,check}=fixture()
+  const lines=Array.from({length:41},(_,i)=>'✔ '+(i%40?'test '+i:'works')+' (1ms)')
+  lines.push('ℹ tests 41','ℹ suites 0','ℹ pass 41','ℹ fail 0','ℹ cancelled 0','ℹ skipped 0','ℹ todo 0','ℹ duration_ms 10')
+  check.testResults=nodeResults({stdout:lines.join('\n')})
+  assert.equal(check.testResults.reports[0].names.length,40)
+  assert.equal(view().active.choices.length,39)
+  assert.ok(!view().active.choices.some(c=>c.name==='works'))
+})
 
 test('a passing suite leaves every approved line unlinked until the owner chooses a specific test',()=>{
   const {view,add,item,run}=fixture()

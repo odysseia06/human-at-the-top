@@ -80,7 +80,7 @@ export async function checkSlice(dir, head, config, signal,desk,p,workerId,{exec
   let started
   const result=(status,output,command,environment,extra={})=>({id,head,status,command,approvedCommand:config.check,
     environment,time:now(),...(started===undefined?{}:{seconds:Math.round(performance.now()-started)/1000}),
-    ...(status==='passed'||status==='failed'?{testResults:nodeResults(capture)}:{}),
+    ...(status==='passed'||status==='failed'?{testResults:nodeResults(capture,command)}:{}),
     output:output.slice(-5000),outputTruncated:capture.truncated===true || output.length>5000 ||
     (status==='failed' && output.length===5000) || output.endsWith('[output truncated]'),...extra})
   if (!config.check.length) return result('missing','No local check configured. Remote CI unknown.',[])
@@ -95,7 +95,8 @@ export async function checkSlice(dir, head, config, signal,desk,p,workerId,{exec
   started=performance.now()
   try {
     const opts={signal:checkSignal,seconds,max:64000,clip:true,captureFailure:true,capture}
-    const output=docker ? await container(dir,policy,await manifest(dir,policy,checkSignal),command,opts)
+    if(docker)capture.files=await manifest(dir,policy,checkSignal)
+    const output=docker ? await container(dir,policy,capture.files,command,opts)
       : await execute(dir,policy,command,opts,p.path)
     return result('passed',output || 'Exit code 0',command,policy.environment)
   } catch (error) {

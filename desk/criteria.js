@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {requireThat,string} from './process.js'
 import {planRevision} from './annotations.js'
+import {fileResult} from './test-results.js'
 
 const stale='The criterion or its evidence changed. Reopen the request and try again.'
 
@@ -8,9 +9,10 @@ function choicesFor(item,target,check) {
   const choices=[]
   if(check?.id && ['passed','failed'].includes(check.status)) {
     for(const [r,report] of (check.testResults?.reports??[]).entries()) {
-      for(const [n,{name,status}] of report.names.entries()) {
-        // A whole-file result can appear when a Node filter selected no tests.
-        if(!['passed','failed'].includes(status) || !name.trim() || /\.[cm]?[jt]sx?$/i.test(name) || name.endsWith('…'))continue
+      for(const [n,{name,status,file,duplicate}] of report.names.entries()) {
+        if(!['passed','failed'].includes(status) || !name.trim() || name.endsWith('…'))continue
+        // Older saved results have no file or duplicate flags.
+        if(file || fileResult(name,check.command) || duplicate || report.names.some((other,i)=>i!==n && other.name===name))continue
         choices.push({key:`test:${r}:${n}`,kind:'test',name,status,report:r+1,position:n+1})
       }
     }
