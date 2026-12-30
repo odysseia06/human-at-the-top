@@ -250,6 +250,17 @@ dialog h2{font-size:1.18rem}
 .trialCounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
 .trialCard .trialCounts{padding-bottom:16px;margin-bottom:14px;border-bottom:1px solid var(--line)}
 .trialCounts p{margin:3px 0 8px}
+.trialTracking{margin-bottom:14px;overflow-wrap:anywhere}
+.trialTracking small{display:block;margin-top:4px}
+.trialAssignment{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.trialAssignment:last-child{border-bottom:0}
+.trialSessions{padding:0;border:0;font-size:.88rem;min-width:0}
+.trialSessions summary{color:var(--blue)}
+.trialSessions button{margin-top:4px;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.trialPreview{padding:0;border:0}
+.trialPreview pre{margin-top:8px;max-height:12rem}
+#startWorkflowTrial label{grid-template-columns:minmax(0,1fr)}
+.trialCounts>div{min-width:0}
 .trialLabels legend{padding:0;font-size:1rem;font-weight:620}
 .trialLabels label{margin-top:10px;min-width:0}
 .trialLabels p{margin-top:12px}

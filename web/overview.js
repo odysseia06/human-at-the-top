@@ -248,7 +248,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
   }
   function action(el) {
     const {do:op,provider}=el.dataset
-    if(op.endsWith('WorkflowTrial'))return trials.action(el,learn,projectNames())
+    if(op.endsWith('WorkflowTrial'))return trials.action(el,learn,projectNames(),read().state.library?.types)
     if(op==='editCorrection'||op==='deleteCorrection'||op==='copyCorrection')return links.action(el,learn,projectNames())
     if(op==='previewWorkflowExport')return previewExport()
     if(op==='importSessions')return sessions.open()
@@ -282,6 +282,7 @@ export function createOverview({read,api,btn,nav,esc,when,modal,notice,section,h
     } finally { el.disabled=false }
   }
   function change(el) {
+    if(el.name==='trialInstruction')return trials.preview(el,read().state.library.types)
     if(el.name==='learnScope')return switchScope(el)
     if(el.name?.startsWith('learn-')){filter[el.name.slice(6)]=el.value;return refresh()}
   }

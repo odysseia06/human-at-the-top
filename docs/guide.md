@@ -403,7 +403,16 @@ Open an evidence link to review the original request activity. **Edit links** ch
 
 Apply a draft yourself, then choose **Start trial** on its card in **Recurring corrections**. Choose a project and request type from the linked examples. HATT tracks one trial at a time. It saves a local copy of the draft and the comparison. Copying the draft alone starts nothing.
 
+Leave **Manual trial** selected for a change outside agent instructions. To check which requests used a saved instruction, choose the agent type and version you updated in **Agents**. Open **Review saved instructions** to check the wording. HATT tracks the chosen version even if you edit the type later. Starting a trial leaves assignments and settings unchanged.
+
 **Workflow trials** compares the last three shipped requests of that type in that project with up to three new requests created and shipped after the trial starts. Collection stops after seven days or three new shipments, whichever comes first. A request counts once, at its final slice merge. Previously opened work, partial merges, Daybook and imports stay out of the new sample. A draft with links across projects is visible under **All real projects**.
+
+For a tracked trial, expand the status beside a request to inspect the recorded sessions. HATT checks the selected role across every shipped slice and repair. It uses implementation sessions, independent review verdicts or orchestrator reviews and reconciliation. Planning, routing, failed attempts and abandoned runs stay outside this comparison.
+
+- **Used** means every relevant session received the selected version. The record cannot establish whether the agent followed the instruction.
+- **Different version** means the same type ran with another version. **Different agent type** means a different type filled that role.
+- **Mixed assignments** marks multiple types or versions in one request or across a group. Only requests that consistently used the selected version count toward the usage total.
+- **Unknown** means the records are incomplete. Available sessions remain visible.
 
 Open a request number to check the activity. In **Review trial**, mark each request **Affected** if the same correction came up or **Unaffected** if it did not. Linked examples in the earlier sample start as affected. Other requests start **Unlabeled**, even if the revision reason matches. The counts include every comparable request and show how many still lack a label. Missing labels or an empty week cannot establish an improvement.
 

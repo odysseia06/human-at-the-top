@@ -4,6 +4,7 @@ import {mkdtempDisposableSync,readdirSync} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {Desk} from '../desk.js'
+import {captureShipment} from '../shipment.js'
 
 const start=Date.UTC(2026,3,10,12),day=86400000
 const at=days=>new Date(start+days*day).toISOString()
@@ -239,4 +240,199 @@ test('a rejected verdict or correction removal never becomes visible or persists
   w.restart()
   assert.deepEqual((await w.view()).active,active)
   assert.equal((await w.call('corrections')).groups.length,1)
+})
+
+const pin=(typeId='worker',version=1)=>({instruction:{typeId,version}})
+const trackedReview=(trial,verdict='kept')=>({...review(trial,{},verdict),reviewKey:trial.reviewKey})
+
+// Real session metadata and shipment capture, without running any providers.
+function ship(w,item,entries) {
+  item.slices=entries.map((options,index)=>{
+    const {typeId='worker',typeVersion=1,role='worker',project=w.project,extra={}}=options
+    const base='base'+index,head='head'+index,phase=role==='worker'?'work':'review'
+    const {id}=w.desk.log.insert(project,{itemId:item.id,role,phase,typeId,typeVersion,type:'Recorded <type>',
+      sent:true,status:'completed',round:0,patch:head,head,...extra},'Private prompt','Private reply')
+    const slice={id:'slice'+index,title:'Private slice',criteria:'Private behavior',shipped:{...item.slices[0].shipped,head,base}}
+    const round={id:'round'+index,number:0,head,workerId:role==='worker'?id:99}
+    const reviews=role==='worker'?[]:[{role,head,roundId:round.id,spawnId:id,summary:'Private summary'}]
+    item.run={id:'run'+index,rounds:[round],reviews}
+    item.events.push({role,spawnId:id,agent:'Private session'})
+    captureShipment(w.p,item,slice)
+    return slice
+  })
+  return item
+}
+
+test('a trial pins a current saved type, keeps old snapshots and never substitutes project defaults',async t=>{
+  const w=await fixture(t)
+  const library=w.desk.state.library
+  const type=library.types.find(x=>x.id==='worker')
+  const config=structuredClone(w.p.config)
+  for(const invalid of [pin('missing'),pin('reader'),pin('worker',0),pin('worker','1'),{instruction:{}}])
+    await assert.rejects(w.begin(invalid),/version|instruction/i)
+  const change=()=>w.call('library',{project:w.project,version:library.version,key:'types',
+    record:{...type,name:'Updated <worker>',instructions:'Private instruction'}})
+  await change()
+  await assert.rejects(w.begin(pin()),/version/i)
+  ship(w,w.p.items[1],[{}])
+  ship(w,w.p.items[2],[{typeVersion:2}])
+  const selected=pin('worker',2)
+  await w.begin({instruction:{...selected.instruction,name:'Forged',role:'reviewer'}})
+  await change()
+  const {active}=await w.view()
+  assert.deepEqual(active.instruction,{typeId:'worker',version:2,role:'worker',name:'Updated <worker>'})
+  assert.deepEqual(active.before.map(row=>row.assignment.status),['different','used','unknown'])
+  assert.doesNotMatch(JSON.stringify(active),/Private|Forged/)
+  assert.deepEqual(w.p.config,config)
+  assert.equal(library.types.find(x=>x.id==='worker').version,3)
+  assert.equal((await w.view({demo:true})).active,null)
+  w.restart()
+  assert.deepEqual((await w.view()).active,active)
+})
+
+test('counts each request once and keeps mixed, other-type and incomplete assignments visible after a verdict',async t=>{
+  const w=await fixture(t)
+  await w.begin(pin())
+  const mixed=ship(w,request(8,1),[{}, {typeVersion:2}])
+  const other=ship(w,request(9,2),[{typeId:'specialist-4'}])
+  const partial=ship(w,request(10,3),[{}, {extra:{sent:false}}])
+  w.add(mixed,other,partial)
+  t.mock.timers.tick(4*day)
+  const {active}=await w.view()
+  assert.deepEqual(active.during.map(r=>r.assignment.status),['mixed','other','unknown'])
+  assert.deepEqual(active.during[0].assignment.sessions.map(s=>s.version),[1,2])
+  assert.equal(active.during[2].assignment.sessions.length,1)
+  assert.ok(active.during.every(r=>r.label===''))
+  const data=trackedReview(active)
+  await assert.rejects(w.call('reviewWorkflowTrial',{...data,reviewKey:'stale'}),/changed/i)
+  await w.call('reviewWorkflowTrial',{...data,assignment:'forged',instruction:pin('reviewer').instruction})
+  w.desk.db.exec('DELETE FROM spawns')
+  w.restart()
+  const [history]=(await w.view()).history
+  assert.deepEqual(history.during,active.during)
+  assert.deepEqual(history.instruction,active.instruction)
+  assert.equal(history.verdict,'kept')
+  assert.doesNotMatch(JSON.stringify(history),/Private|forged/)
+})
+
+test('matches only completed, sent sessions from the right request, role, project and shipped round',async t=>{
+  const w=await fixture(t)
+  await w.begin(pin())
+  w.add(ship(w,request(8,1),[{}]))
+  t.mock.timers.tick(2*day)
+  const status=async()=> (await w.view()).active.during[0].assignment.status
+  assert.equal(await status(),'used')
+  const stale=trackedReview((await w.view()).active)
+  const item=w.p.items.at(-1)
+  for(const extra of [{sent:false},{sent:undefined},{itemId:3},{legacy:true},{demo:true},{typeVersion:null},
+    {status:'failed'},{phase:'task'},{role:'reviewer'},{round:3},{patch:'wrong'}]){
+    ship(w,item,[{extra}])
+    assert.equal(await status(),'unknown',JSON.stringify(extra))
+  }
+  ship(w,item,[{project:'elsewhere'}])
+  assert.equal(await status(),'unknown')
+  ship(w,item,[{}])
+  item.slices[0].shipped.evidence.itemId=4
+  assert.equal(await status(),'unknown')
+  await assert.rejects(w.call('reviewWorkflowTrial',stale),/changed/i)
+})
+
+test('checks the reviewing role on each shipped round and leaves abandoned sessions out',async t=>{
+  const w=await fixture(t)
+  await w.begin(pin('reviewer'))
+  const item=ship(w,request(8,1),[{typeId:'reviewer',role:'reviewer'}])
+  const round=item.slices[0].shipped.evidence.rounds[0]
+  const {id}=w.desk.log.insert(w.project,{itemId:item.id,role:'reviewer',phase:'review',typeId:'reviewer',
+    typeVersion:2,sent:true,status:'completed',round:0,head:round.head})
+  w.add(item)
+  t.mock.timers.tick(2*day)
+  const read=async()=> (await w.view()).active.during[0].assignment
+  assert.equal((await read()).status,'used')
+  assert.equal((await read()).sessions.length,1)
+  round.reviews=[]
+  assert.equal((await read()).status,'unknown')
+  round.reviews=[{role:'reviewer',spawnId:id}]
+  assert.equal((await read()).status,'unknown')
+  item.slices[0].shipped.evidence.sessions.push({id,name:'Reviewer'})
+  assert.equal((await read()).status,'different')
+})
+
+test('a tracked trial shows the version, session links, uncertainty and small samples without interpreting labels',async t=>{
+  const {createWorkflowTrials,trialInput}=await import('../../web/workflow-trials.js')
+  const w=await fixture(t)
+  const types=w.desk.state.library.types
+  const worker=types.find(type=>type.id==='worker')
+  worker.name='New <worker>'
+  const names=new Map([[w.project,'Test project']])
+  const esc=value=>String(value).replaceAll('<','&lt;').replaceAll('>','&gt;')
+  let dialog
+  const trials=createWorkflowTrials({btn:()=>'',esc,section:String,
+    jump:(project,route,body)=>project+'/'+route+' '+body,
+    modal:(_,html)=>{dialog=html},select:(label,name,options)=>label+' '+Object.values(options).map(esc).join(' ')})
+  const corrections=await w.call('corrections')
+  const action=(op,id,data)=>trials.action({dataset:{do:op,id}},{scope:'',corrections,trials:data},names,types)
+  action('startWorkflowTrial',w.group.groupId)
+  assert.match(dialog,/New &lt;worker&gt; v1/)
+  assert.doesNotMatch(dialog,/Code analyst|Onboarding guide|Private instruction/)
+  const start=new FormData()
+  start.set('comparison',JSON.stringify([w.project,'Bug']))
+  start.set('groupId',w.group.groupId)
+  start.set('version','1')
+  assert.equal(trialInput(start).instruction,undefined)
+  start.set('trialInstruction',JSON.stringify(['worker',1]))
+  await w.call('startWorkflowTrial',trialInput(start))
+  w.add(ship(w,request(8,1),[{}, {typeVersion:2}]),ship(w,request(9,2),[{}]))
+  t.mock.timers.tick(3*day)
+  const data=await w.view()
+  const html=trials.panel(data,names)
+  assert.match(html,/New &lt;worker&gt; v1/)
+  assert.match(html,/Small sample/)
+  assert.match(html,/1 of 2 used/)
+  assert.match(html,/Mixed assignments/)
+  assert.match(html,/Unknown/)
+  assert.match(html,/3 unknown/)
+  assert.doesNotMatch(html,/0 of 3 used/)
+  assert.match(html,/roles\/log\/1/)
+  assert.match(html,/Recorded &lt;type&gt; v2/)
+  assert.doesNotMatch(html,/Private|<type>|<worker>|0 of 0/)
+  action('reviewWorkflowTrial',data.active.id,data)
+  assert.match(dialog,/Mixed assignments/)
+  assert.ok(dialog.includes(data.active.reviewKey))
+  const form=new FormData()
+  for(const field of ['trialId','version','reviewKey','verdict'])form.set(field,trackedReview(data.active)[field])
+  for(const row of [...data.active.before,...data.active.during])form.set('label-'+row.itemId,row.label)
+  await w.call('reviewWorkflowTrial',trialInput(form))
+  assert.match(trials.panel(await w.view(),names),/Kept.*Mixed assignments/s)
+})
+
+test('orchestrator review and reconciliation both count, including when the saved assignment changed',async t=>{
+  const w=await fixture(t)
+  await w.begin(pin('planner'))
+  const item=ship(w,request(8,1),[{typeId:'planner',role:'planner'}])
+  const snapshot=item.slices[0].shipped.evidence
+  const round=snapshot.rounds[0]
+  const {id}=w.desk.log.insert(w.project,{itemId:item.id,role:'planner',phase:'reconcile',typeId:'planner',
+    type:'Lead',typeVersion:2,sent:true,status:'completed',round:0,head:round.head})
+  round.reconcileId=id
+  snapshot.sessions.push({id,name:'Lead'})
+  w.add(item)
+  t.mock.timers.tick(2*day)
+  const {active}=await w.view()
+  assert.equal(active.during[0].assignment.status,'mixed')
+  await w.call('reviewWorkflowTrial',trackedReview(active,''))
+  w.restart()
+  const {active:saved}=await w.view()
+  assert.deepEqual(saved.during,active.during)
+  const preview=await w.call('previewWorkflowExport')
+  assert.doesNotMatch(preview.markdown,/Lead|Recorded|Orchestrator|Private|Keep filters/)
+})
+
+test('tracked trial startup does not leak into the next save when its write fails',async t=>{
+  const w=await fixture(t)
+  w.desk.db.exec("CREATE TEMP TRIGGER refuse BEFORE INSERT ON desk BEGIN SELECT RAISE(ABORT,'write failed'); END")
+  await assert.rejects(w.begin(pin()),/write failed/)
+  w.desk.db.exec('DROP TRIGGER refuse')
+  w.desk.save()
+  w.restart()
+  assert.equal((await w.view()).active,null)
 })

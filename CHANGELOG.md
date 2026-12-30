@@ -4,6 +4,7 @@
 
 ### Desktop app
 
+- Track a saved agent instruction version in **Learning → Workflow trials**. Check which shipped requests used it, inspect mixed assignments and see where session evidence is missing.
 - Open **Catch Up → Return brief** to see your last recorded decision, changes and evidence since your checkpoint, and the oldest open question with its original references.
 - Link an approved criterion to a named test, manual observation, playtest or remaining gap. See earlier evidence with its original commit in **Tests**, **Playtests**, **Review & merge** and **Catch Up**.
 - See Node test counts and named results in a request’s **Tests**, **Review & merge** and the saved **Catch Up** check. Empty and all-skipped runs are flagged separately from unknown counts.

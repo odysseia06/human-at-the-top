@@ -482,10 +482,10 @@ export class Desk {
       this.save(next)
       return
     }
-    if(action==='workflowTrials')return workflowTrials(this.state,input)
+    if(action==='workflowTrials')return workflowTrials(this.state,input,this.log)
     if(['startWorkflowTrial','reviewWorkflowTrial','removeWorkflowTrial'].includes(action)){
       const next={...this.state}
-      changeWorkflowTrial(next,input)
+      changeWorkflowTrial(next,input,this.log)
       this.save(next)
       return
     }
