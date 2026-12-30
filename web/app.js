@@ -490,7 +490,6 @@ async function action(el) {
       return action({dataset:{do:'new'}})
     case 'close': return dialog.close()
     case 'githubHandoff':return handoff.open(index)
-    case 'copyHandoff':case 'checkGithub':return handoff.action(el)
     case 'criterionLink':return linkCriterion(el,i,{modal,select,field,area,esc,short})
     case 'startWorkflowTrial':case 'reviewWorkflowTrial':case 'removeWorkflowTrial':
     case 'editCorrection':case 'deleteCorrection':case 'copyCorrection':
@@ -725,11 +724,13 @@ document.addEventListener('click',e=>{
     })
   }
   const el=e.target.closest('[data-do]')
+  // A read-only lookup belongs to its dialog. Keep Close and navigation available.
+  if(el?.form?.id==='githubHandoff' && el.dataset.do!=='close')return handoff.action(el)
   if(el) guard(()=>action(el),el)
   if(e.target.closest('a') || (e.target.closest('main') && !e.target.closest('[data-do=menu]'))) app.classList.remove('expanded')
 })
 dialog.addEventListener('close',()=>{
-  if(!dialog.open&&dialog.querySelector('#sessionPick, #exportWorkflowReview'))dialog.replaceChildren()
+  if(!dialog.open&&dialog.querySelector('#sessionPick, #exportWorkflowReview, #githubHandoff'))dialog.replaceChildren()
 })
 document.addEventListener('submit',e=>{e.preventDefault();guard(()=>submit(e.target),e.submitter)})
 document.addEventListener('input',e=>{

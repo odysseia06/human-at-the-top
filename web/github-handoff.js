@@ -49,16 +49,16 @@ export function renderPreview(data,esc) {
 }
 
 export function createHandoff({api,btn,modal,area,esc,dialog,read}) {
-  let target,valid
+  const previews=new WeakMap()
   async function open(index) {
     const {project,item,route,version}=read()
     const slice=index===undefined?null:item.slices[index]
     const record=slice?slice.shipped?.evidence:item.run
     if(!record)throw Error('No saved review for this commit.')
     const {base,head}=record
-    target={project,id:item.id,base,head,runId:slice?record.runId:record.id,
+    const target={project,id:item.id,base,head,runId:slice?record.runId:record.id,
       branch:slice?record.decision?.branch:record.branch,...(slice?{sliceId:slice.id}:{})}
-    valid=()=>{
+    const valid=()=>{
       const now=read()
       return now.project===project && now.item===item && now.route===route && now.version===version
     }
@@ -73,37 +73,52 @@ export function createHandoff({api,btn,modal,area,esc,dialog,read}) {
       ${area('PR description','draft',data.draft,8,false)}
       <div class="spread wrap">${btn('copyHandoff','Copy description','','primary')}<small class="handoffCopy" role="status">Edit before copying. Closing discards your draft.</small></div>`,
       '','githubHandoff',true)
-    target.repo=data.repo
+    previews.set(dialog.querySelector('form'),{target,repo:data.repo,valid})
   }
   async function action(el) {
     const form=el.form
-    if(!valid() || !dialog.open || !form.isConnected)throw Error('Reopen the handoff for the selected request.')
+    const {target,repo,valid}=previews.get(form)
+    const current=()=>dialog.open && form.isConnected && valid()
+    const alert=form.querySelector('[role=alert]')
+    if(!current()) {
+      alert.textContent='Reopen the handoff for the selected request.'
+      alert.hidden=false
+      return
+    }
     if(el.dataset.do==='copyHandoff') {
       const draft=form.elements.draft
       const status=form.querySelector('.handoffCopy')
       try {
+        el.disabled=true
         await navigator.clipboard.writeText(draft.value)
         status.textContent='Description copied.'
       } catch {
+        if(!current())return
         draft.select()
         status.textContent='Description selected. Copy it with your device’s copy command.'
-      }
+      } finally {el.disabled=false}
       return
     }
     if(!form.reportValidity())return
-    const {repo,...input}=target
     const pr=form.elements.pr
     const preview=form.querySelector('.handoffPreview')
-    form.querySelector('[role=alert]').hidden=true
+    alert.hidden=true
+    el.disabled=true
     pr.readOnly=true
     preview.textContent='Checking GitHub…'
     try {
-      const data=await api('githubHandoff',{...input,lookup:{repo,number:pr.value?Number(pr.value):undefined}})
-      if(!valid() || !dialog.open || !form.isConnected)return
+      const data=await api('githubHandoff',{...target,lookup:{repo,number:pr.value?Number(pr.value):undefined}})
+      if(!current())return
       preview.innerHTML=renderPreview(data,esc)
       form.querySelector('.fields').scrollTop=0
       dialog.scrollTop=0
+    } catch(error) {
+      if(!current())return
+      alert.textContent=error.message
+      alert.hidden=false
+      alert.scrollIntoView({block:'nearest'})
     } finally {
+      el.disabled=false
       pr.readOnly=false
       if(!preview.children.length)preview.textContent='Lookup unavailable. Reopen the preview.'
     }
